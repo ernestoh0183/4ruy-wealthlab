@@ -180,13 +180,24 @@ function extract_yahoo_series($jsonStr) {
     $prices = $adjList !== null ? $adjList : $closeList;
 
     $series = [];
+    $monthIndex = [];
     $n = count($prices);
     $cutoffTs = time() - (int)(35 * 365.25 * 86400);
     for ($i = 0; $i < $n; $i++) {
         $p = $prices[$i];
         $ts = isset($timestamps[$i]) && is_numeric($timestamps[$i]) ? (int)$timestamps[$i] : null;
         if (is_numeric($p) && (float)$p > 0 && $ts !== null && $ts >= $cutoffTs) {
-            $series[] = [$ts, round((float)$p, 4)];
+            $mk = gmdate('Y-m', $ts);
+            $pt = [$ts, round((float)$p, 4)];
+            if (isset($monthIndex[$mk])) {
+                $existingIdx = $monthIndex[$mk];
+                if ($ts >= $series[$existingIdx][0]) {
+                    $series[$existingIdx] = $pt;
+                }
+            } else {
+                $monthIndex[$mk] = count($series);
+                $series[] = $pt;
+            }
         }
     }
     return ['series' => $series, 'meta' => $meta];
@@ -236,8 +247,15 @@ function extract_kraken_series($jsonStr) {
         }
     }
     $lastRow = $rows[count($rows) - 1];
-    if (isset($lastRow[0], $lastRow[4]) && is_numeric($lastRow[4]) && (float)$lastRow[4] > 0) {
-        $series[] = [(int)$lastRow[0], round((float)$lastRow[4], 4)];
+    if (isset($lastRow[0], $lastRow[4]) && is_numeric($lastRow[0]) && is_numeric($lastRow[4]) && (float)$lastRow[4] > 0) {
+        $lastTs = (int)$lastRow[0];
+        $lastMk = gmdate('Y-m', $lastTs);
+        $lastPt = [$lastTs, round((float)$lastRow[4], 4)];
+        if ($lastMk === $lastMonthKey && !empty($series)) {
+            $series[count($series) - 1] = $lastPt;
+        } else {
+            $series[] = $lastPt;
+        }
     }
     return count($series) >= 12 ? ['series' => $series, 'meta' => []] : null;
 }

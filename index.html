@@ -2324,7 +2324,6 @@
       { symbol: 'DOT', name: 'Polkadot USD', quoteType: 'CRYPTOCURRENCY', assetClass: 'crypto', exchange: 'CCC', keywords: 'cripto parachain' },
       { symbol: 'LTC', name: 'Litecoin USD', quoteType: 'CRYPTOCURRENCY', assetClass: 'crypto', exchange: 'CCC', keywords: 'cripto plata digital' },
       { symbol: 'RDDT', name: 'Reddit Inc.', quoteType: 'EQUITY', assetClass: 'growth_stock', exchange: 'NYSE', keywords: 'ipo reciente red social ia' },
-      { symbol: 'ARM', name: 'Arm Holdings plc', quoteType: 'EQUITY', assetClass: 'growth_stock', exchange: 'NASDAQ', keywords: 'ipo chips semiconductores' },
       { symbol: 'CRWD', name: 'CrowdStrike Holdings Inc.', quoteType: 'EQUITY', assetClass: 'growth_stock', exchange: 'NASDAQ', keywords: 'ciberseguridad nube' },
       { symbol: 'SNOW', name: 'Snowflake Inc.', quoteType: 'EQUITY', assetClass: 'growth_stock', exchange: 'NYSE', keywords: 'nube datos ia' },
       { symbol: 'SHOP', name: 'Shopify Inc.', quoteType: 'EQUITY', assetClass: 'growth_stock', exchange: 'NYSE', keywords: 'ecommerce tiendas' }
@@ -2964,15 +2963,26 @@
 
         if (liveSeriesMap && Array.isArray(liveSeriesMap.sp500) && liveSeriesMap.sp500.length >= 13) {
           const toMonthReturnMap = (pts) => {
-            const m = new Map();
-            for (let i = 1; i < pts.length; i++) {
-              const pPrev = Number(pts[i - 1][1]);
-              const pCur = Number(pts[i][1]);
+            const byMonth = new Map();
+            for (let i = 0; i < pts.length; i++) {
               const ts = Number(pts[i][0]);
-              if (pPrev > 0 && pCur > 0 && ts > 0) {
+              const price = Number(pts[i][1]);
+              if (price > 0 && ts > 0) {
                 const d = new Date(ts * 1000);
                 const ym = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-                m.set(ym, (pCur / pPrev) - 1.0);
+                const prev = byMonth.get(ym);
+                if (!prev || ts >= prev.ts) {
+                  byMonth.set(ym, { ts, price });
+                }
+              }
+            }
+            const sortedYms = Array.from(byMonth.keys()).sort();
+            const m = new Map();
+            for (let i = 1; i < sortedYms.length; i++) {
+              const pPrev = byMonth.get(sortedYms[i - 1]).price;
+              const pCur = byMonth.get(sortedYms[i]).price;
+              if (pPrev > 0 && pCur > 0) {
+                m.set(sortedYms[i], (pCur / pPrev) - 1.0);
               }
             }
             return m;
@@ -4027,10 +4037,21 @@
 
     function fmtCompactUSD(val) {
       if (!isFinite(val)) return '$0';
+      const sign = val < 0 ? '-' : '';
       const absVal = Math.abs(val);
-      if (absVal >= 1e6) return '$' + (val / 1e6).toFixed(2) + 'M';
-      if (absVal >= 1e3) return '$' + (val / 1e3).toFixed(1) + 'k';
+      if (absVal >= 1e6) return sign + '$' + (absVal / 1e6).toFixed(2) + 'M';
+      if (absVal >= 1e3) return sign + '$' + (absVal / 1e3).toFixed(1) + 'k';
       return fmtUSD(val, 0);
+    }
+
+    function fmtSignedUSD(val, decimals = 2) {
+      if (!isFinite(val) || Math.abs(val) < 1e-9) return '+' + fmtUSD(0, decimals);
+      return (val > 0 ? '+' : '') + fmtUSD(val, decimals);
+    }
+
+    function fmtSignedCompactUSD(val) {
+      if (!isFinite(val) || Math.abs(val) < 1e-9) return '+$0';
+      return (val > 0 ? '+' : '') + fmtCompactUSD(val);
     }
 
     function showToast(msg) {
@@ -4804,12 +4825,14 @@
       document.getElementById('mainRiskThumb').style.left = `${pm.riskScore}%`;
       document.getElementById('portfolioRiskExplanation').textContent = pm.explanation;
 
+      const effNetRate = sim.netAnnualRatePct;
+      const hasManualOverride = Math.abs(state.annualRate - pm.grossRate) > 0.01 || Math.abs(state.ter - pm.ter) > 0.005;
       const divAnnual = sim.endBalance * (pm.dividendYield / 100.0);
       document.getElementById('portfolioMetricsGrid').innerHTML = `
         <div style="background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:7px 9px;">
           <div style="font-size:9.5px;color:#64748b;font-weight:700;text-transform:uppercase;">${isEn() ? 'Weighted Net Return' : 'Retorno Neto Ponderado'}</div>
-          <div class="mono-num" style="font-size:15px;font-weight:800;color:#00873e;">${pm.netRate.toFixed(2)}% ${T('perYearUnit')}</div>
-          <div style="font-size:9.5px;color:#64748b;">${isEn() ? 'Gross' : 'Bruto'} ${pm.grossRate.toFixed(2)}% · TER ${pm.ter.toFixed(3)}%</div>
+          <div class="mono-num" style="font-size:15px;font-weight:800;color:${effNetRate >= 0 ? '#00873e' : '#e11d48'};">${effNetRate.toFixed(2)}% ${T('perYearUnit')}${hasManualOverride ? ` <span style="font-size:9.5px;color:#0052ff;font-weight:700;">(manual)</span>` : ''}</div>
+          <div style="font-size:9.5px;color:#64748b;">${isEn() ? 'Gross' : 'Bruto'} ${state.annualRate.toFixed(2)}% · TER ${state.ter.toFixed(3)}%</div>
         </div>
         <div style="background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:7px 9px;">
           <div style="font-size:9.5px;color:#64748b;font-weight:700;text-transform:uppercase;">${isEn() ? 'Weighted Div./Staking Yield' : 'Yield Div./Staking Pond.'}</div>
@@ -4876,7 +4899,7 @@
           <td class="mono-num">100.0%</td>
           <td class="mono-num">${fmtUSD(effectivePmt)}${fMeta.shortUnit}</td>
           <td class="mono-num">${fmtUSD(effectivePmt * fMeta.periods)}${T('perYearUnit')}</td>
-          <td class="mono-num">${pm.netRate.toFixed(2)}%</td>
+          <td class="mono-num">${effNetRate.toFixed(2)}%</td>
           <td class="mono-num">${pm.riskScore}/100</td>
           <td>${pm.riskLabel}</td>
           <td class="mono-num" style="color:#00873e;font-weight:800;">${fmtUSD(sim.endBalance)}</td>
@@ -4884,8 +4907,8 @@
       `;
 
       document.getElementById('portfolioRebalanceNote').innerHTML = isEn()
-        ? `<strong>Rebalancing technical note:</strong> The main projection (<strong>${fmtUSD(sim.endBalance)}</strong>) assumes <strong>periodic rebalancing</strong> at the weighted net return (${pm.netRate.toFixed(2)}%) to preserve your <em>${pm.riskLabel}</em> risk profile. Leaving each bucket to drift independently <strong>without rebalancing</strong> would total <strong>${fmtUSD(sumIndependentFv)}</strong> (with higher final concentration in the most volatile assets).`
-        : `<strong>Nota técnica de rebalanceo:</strong> La proyección principal (<strong>${fmtUSD(sim.endBalance)}</strong>) asume <strong>rebalanceo periódico</strong> al rendimiento ponderado neto (${pm.netRate.toFixed(2)}%) para mantener tu nivel de riesgo <em>${pm.riskLabel}</em>. Si dejas correr cada activo de forma independiente <strong>sin rebalancear</strong>, la suma de las cubetas alcanzaría <strong>${fmtUSD(sumIndependentFv)}</strong> (pero con mayor concentración final en los activos más volátiles).`;
+        ? `<strong>Rebalancing technical note:</strong> The main projection (<strong>${fmtUSD(sim.endBalance)}</strong>) assumes <strong>periodic rebalancing</strong> at the active net return (${effNetRate.toFixed(2)}%) to preserve your <em>${pm.riskLabel}</em> risk profile. Leaving each bucket to drift independently <strong>without rebalancing</strong> would total <strong>${fmtUSD(sumIndependentFv)}</strong> (with higher final concentration in the most volatile assets).`
+        : `<strong>Nota técnica de rebalanceo:</strong> La proyección principal (<strong>${fmtUSD(sim.endBalance)}</strong>) asume <strong>rebalanceo periódico</strong> al rendimiento neto activo (${effNetRate.toFixed(2)}%) para mantener tu nivel de riesgo <em>${pm.riskLabel}</em>. Si dejas correr cada activo de forma independiente <strong>sin rebalancear</strong>, la suma de las cubetas alcanzaría <strong>${fmtUSD(sumIndependentFv)}</strong> (pero con mayor concentración final en los activos más volátiles).`;
     }
 
     function renderDiagnosticBanner(sim, goalResult, pm) {
@@ -5024,7 +5047,7 @@
             <div class="horizon-card ${isActive ? 'active' : ''}" data-horizon-card="${h}">
               <div class="hz-year"><span>${isEn() ? `In ${h} Yrs` : `En ${h} Años`}</span><span class="hz-mult">${g.simulation.multiplier.toFixed(1)}x</span></div>
               <div class="hz-main-val mono-num">${fmtUSD(g.requiredPmt)}${fMeta.shortUnit}</div>
-              <div class="hz-detail">${isEn() ? 'Contrib.' : 'Aporte'}: <strong class="mono-num">${fmtCompactUSD(g.simulation.totalContributed)}</strong><br/>${isEn() ? 'Interest' : 'Interés'}: <strong class="mono-num" style="color:#00873e;">+${fmtCompactUSD(g.simulation.totalInterest)}</strong></div>
+              <div class="hz-detail">${isEn() ? 'Contrib.' : 'Aporte'}: <strong class="mono-num">${fmtCompactUSD(g.simulation.totalContributed)}</strong><br/>${isEn() ? 'Interest' : 'Interés'}: <strong class="mono-num" style="color:${g.simulation.totalInterest >= 0 ? '#00873e' : '#e11d48'};">${fmtSignedCompactUSD(g.simulation.totalInterest)}</strong></div>
             </div>`;
         } else {
           const s = FinancialEngine.simulate({
@@ -5036,7 +5059,7 @@
             <div class="horizon-card ${isActive ? 'active' : ''}" data-horizon-card="${h}">
               <div class="hz-year"><span>${isEn() ? `${h} Years` : `A ${h} Años`}</span><span class="hz-mult">${s.multiplier.toFixed(2)}x</span></div>
               <div class="hz-main-val mono-num">${fmtUSD(showReal ? s.realBalance : s.endBalance)}</div>
-              <div class="hz-detail">${isEn() ? 'Contributed' : 'Aportado'}: <strong class="mono-num">${fmtCompactUSD(s.totalContributed)}</strong><br/>${isEn() ? 'Gain' : 'Ganancia'}: <strong class="mono-num" style="color:#00873e;">+${fmtCompactUSD(s.totalInterest)}</strong><br/>${isEn() ? 'Real today' : 'Real hoy'}: <span class="mono-num">${fmtCompactUSD(s.realBalance)}</span></div>
+              <div class="hz-detail">${isEn() ? 'Contributed' : 'Aportado'}: <strong class="mono-num">${fmtCompactUSD(s.totalContributed)}</strong><br/>${isEn() ? 'Gain' : 'Ganancia'}: <strong class="mono-num" style="color:${s.totalInterest >= 0 ? '#00873e' : '#e11d48'};">${fmtSignedCompactUSD(s.totalInterest)}</strong><br/>${isEn() ? 'Real today' : 'Real hoy'}: <span class="mono-num">${fmtCompactUSD(s.realBalance)}</span></div>
             </div>`;
         }
       }).join('');
@@ -5088,7 +5111,7 @@
               <td class="mono-num" style="font-weight:800;color:#0052ff;">${fmtUSD(g.requiredPmt)}${fm.shortUnit}</td>
               <td class="mono-num">${fmtUSD(g.annualOutlayYear1)}${T('perYearUnit')}</td>
               <td class="mono-num">${fmtUSD(g.simulation.totalContributed)}</td>
-              <td class="mono-num" style="color:#00873e;font-weight:700;">+${fmtUSD(g.simulation.totalInterest)}</td>
+              <td class="mono-num" style="color:${g.simulation.totalInterest >= 0 ? '#00873e' : '#e11d48'};font-weight:700;">${fmtSignedUSD(g.simulation.totalInterest)}</td>
               <td class="mono-num">${fk === 'monthly' ? 'Base' : (diff >= 0 ? `<span style="color:#00873e;font-weight:700;">${isEn() ? 'Save' : 'Ahorras'} ${fmtUSD(diff)}</span>` : `<span style="color:#e11d48;">+${fmtUSD(Math.abs(diff))}</span>`)}</td>
             </tr>`;
         }).join('');
@@ -5140,7 +5163,7 @@
               <td class="mono-num" style="font-weight:800;color:#0052ff;">${fmtUSD(rc.pmt)}${fm.shortUnit}</td>
               <td class="mono-num">${fmtUSD(rc.pmt * fm.periods)}${T('perYearUnit')}</td>
               <td class="mono-num">${fmtUSD(s.totalContributed)}</td>
-              <td class="mono-num" style="color:#00873e;font-weight:700;">+${fmtUSD(s.totalInterest)}</td>
+              <td class="mono-num" style="color:${s.totalInterest >= 0 ? '#00873e' : '#e11d48'};font-weight:700;">${fmtSignedUSD(s.totalInterest)}</td>
               <td class="mono-num" style="font-weight:800;">${fmtUSD(s.endBalance)}</td>
               <td class="mono-num">${Math.abs(diff) < 0.01 ? 'Base' : `<span style="color:${diff > 0 ? '#00873e' : '#e11d48'};font-weight:700;">${diff > 0 ? '+' : ''}${fmtUSD(diff)}</span>`}</td>
             </tr>`;
@@ -5200,7 +5223,7 @@
 
         let rows = '';
         if (state.strategy === 'portfolio' && pm && goalResult) {
-          rows += `<tr class="milestone-row"><td>● ${isEn() ? `YOUR MIXED PORTFOLIO (${pm.items.length} assets)` : `TU CARTERA MIXTA (${pm.items.length} activos)`}</td><td>${pm.riskLabel}</td><td class="mono-num" style="color:#00873e;font-weight:700;">${pm.netRate.toFixed(2)}%</td><td class="mono-num" style="color:#0052ff;font-weight:800;">${fmtUSD(goalResult.requiredPmt)}${fMeta.shortUnit}</td><td class="mono-num">${fmtUSD(sim.totalContributed)}</td><td class="mono-num" style="color:#00873e;">+${fmtUSD(sim.totalInterest)}</td></tr>`;
+          rows += `<tr class="milestone-row"><td>● ${isEn() ? `YOUR MIXED PORTFOLIO (${pm.items.length} assets)` : `TU CARTERA MIXTA (${pm.items.length} activos)`}</td><td>${pm.riskLabel}</td><td class="mono-num" style="color:${sim.netAnnualRatePct >= 0 ? '#00873e' : '#e11d48'};font-weight:700;">${sim.netAnnualRatePct.toFixed(2)}%</td><td class="mono-num" style="color:#0052ff;font-weight:800;">${fmtUSD(goalResult.requiredPmt)}${fMeta.shortUnit}</td><td class="mono-num">${fmtUSD(sim.totalContributed)}</td><td class="mono-num" style="color:${sim.totalInterest >= 0 ? '#00873e' : '#e11d48'};">${fmtSignedUSD(sim.totalInterest)}</td></tr>`;
         }
         rows += radarKeys.map(ak => {
           const ap = ASSET_PRESETS[ak];
@@ -5209,7 +5232,7 @@
             inflation: state.inflation, stepUp: state.stepUp, periodsPerYear: fMeta.periods,
             method: state.method, timing: state.timing, targetIsReal: showReal
           });
-          return `<tr data-radar-asset="${ak}" style="cursor:pointer;"><td style="font-weight:700;">${escapeHtml(getAssetShort(ap))}</td><td>${escapeHtml(getAssetCat(ap))}</td><td class="mono-num">${(ap.rate - ap.ter).toFixed(2)}%</td><td class="mono-num" style="color:#0052ff;font-weight:700;">${fmtUSD(g.requiredPmt)}${fMeta.shortUnit}</td><td class="mono-num">${fmtUSD(g.simulation.totalContributed)}</td><td class="mono-num" style="color:#00873e;">+${fmtUSD(g.simulation.totalInterest)}</td></tr>`;
+          return `<tr data-radar-asset="${ak}" style="cursor:pointer;"><td style="font-weight:700;">${escapeHtml(getAssetShort(ap))}</td><td>${escapeHtml(getAssetCat(ap))}</td><td class="mono-num">${(ap.rate - ap.ter).toFixed(2)}%</td><td class="mono-num" style="color:#0052ff;font-weight:700;">${fmtUSD(g.requiredPmt)}${fMeta.shortUnit}</td><td class="mono-num">${fmtUSD(g.simulation.totalContributed)}</td><td class="mono-num" style="color:${g.simulation.totalInterest >= 0 ? '#00873e' : '#e11d48'};">${fmtSignedUSD(g.simulation.totalInterest)}</td></tr>`;
         }).join('');
         bodyEl.innerHTML = rows;
       } else {
@@ -5225,13 +5248,13 @@
 
         let rows = '';
         if (state.strategy === 'portfolio' && pm) {
-          const p1 = FinancialEngine.simulate({ c0: state.c0, pmt: state.pmt, years: hCol1, annualRate: pm.grossRate, ter: pm.ter, inflation: state.inflation, stepUp: state.stepUp, periodsPerYear: fMeta.periods, method: state.method, timing: state.timing });
-          const p3 = FinancialEngine.simulate({ c0: state.c0, pmt: state.pmt, years: hCol3, annualRate: pm.grossRate, ter: pm.ter, inflation: state.inflation, stepUp: state.stepUp, periodsPerYear: fMeta.periods, method: state.method, timing: state.timing });
+          const p1 = FinancialEngine.simulate({ c0: state.c0, pmt: state.pmt, years: hCol1, annualRate: state.annualRate, ter: state.ter, inflation: state.inflation, stepUp: state.stepUp, periodsPerYear: fMeta.periods, method: state.method, timing: state.timing });
+          const p3 = FinancialEngine.simulate({ c0: state.c0, pmt: state.pmt, years: hCol3, annualRate: state.annualRate, ter: state.ter, inflation: state.inflation, stepUp: state.stepUp, periodsPerYear: fMeta.periods, method: state.method, timing: state.timing });
           rows += `
             <tr class="milestone-row">
               <td>● ${isEn() ? `YOUR MIXED PORTFOLIO (${pm.items.length} assets)` : `TU CARTERA MIXTA (${pm.items.length} activos)`}</td>
               <td><span style="padding:2px 6px;border-radius:4px;background:${pm.riskBg};color:${pm.riskColor};font-weight:800;font-size:10px;">${pm.riskLabel}</span></td>
-              <td class="mono-num" style="color:#00873e;font-weight:800;">${pm.netRate.toFixed(2)}%</td>
+              <td class="mono-num" style="color:${sim.netAnnualRatePct >= 0 ? '#00873e' : '#e11d48'};font-weight:800;">${sim.netAnnualRatePct.toFixed(2)}%</td>
               <td class="mono-num">${fmtCompactUSD(showReal ? p1.realBalance : p1.endBalance)}</td>
               <td class="mono-num" style="font-weight:800;">${fmtUSD(showReal ? sim.realBalance : sim.endBalance)}</td>
               <td class="mono-num">${fmtCompactUSD(showReal ? p3.realBalance : p3.endBalance)}</td>
@@ -5293,10 +5316,10 @@
         const netR = sc.rate - state.ter;
         if (isGoal) {
           const g = FinancialEngine.solvePmt({ targetFv: state.targetFv, c0: state.c0, years: state.years, annualRate: sc.rate, ter: state.ter, inflation: state.inflation, stepUp: state.stepUp, periodsPerYear: fMeta.periods, method: state.method, timing: state.timing, targetIsReal: showReal });
-          return `<tr class="${sc.isBase ? 'milestone-row' : ''}"><td><span style="padding:2px 7px;border-radius:6px;background:${sc.bg};color:${sc.badgeColor};font-weight:700;">${sc.name}</span></td><td class="mono-num">${sc.rate.toFixed(2)}%</td><td class="mono-num">${netR.toFixed(2)}%</td><td class="mono-num" style="font-weight:800;">${fmtUSD(g.requiredPmt)}${fMeta.shortUnit}</td><td class="mono-num">${fmtUSD(g.simulation.totalContributed)}</td><td class="mono-num" style="color:#00873e;font-weight:700;">+${fmtUSD(g.simulation.totalInterest)}</td><td class="mono-num">${fmtUSD(g.simulation.realBalance)}</td><td class="mono-num">${fmtUSD(g.simulation.swrMonthly)}/m</td></tr>`;
+          return `<tr class="${sc.isBase ? 'milestone-row' : ''}"><td><span style="padding:2px 7px;border-radius:6px;background:${sc.bg};color:${sc.badgeColor};font-weight:700;">${sc.name}</span></td><td class="mono-num">${sc.rate.toFixed(2)}%</td><td class="mono-num">${netR.toFixed(2)}%</td><td class="mono-num" style="font-weight:800;">${fmtUSD(g.requiredPmt)}${fMeta.shortUnit}</td><td class="mono-num">${fmtUSD(g.simulation.totalContributed)}</td><td class="mono-num" style="color:${g.simulation.totalInterest >= 0 ? '#00873e' : '#e11d48'};font-weight:700;">${fmtSignedUSD(g.simulation.totalInterest)}</td><td class="mono-num">${fmtUSD(g.simulation.realBalance)}</td><td class="mono-num">${fmtUSD(g.simulation.swrMonthly)}/m</td></tr>`;
         } else {
           const s = FinancialEngine.simulate({ c0: state.c0, pmt: state.pmt, years: state.years, annualRate: sc.rate, ter: state.ter, inflation: state.inflation, stepUp: state.stepUp, periodsPerYear: fMeta.periods, method: state.method, timing: state.timing });
-          return `<tr class="${sc.isBase ? 'milestone-row' : ''}"><td><span style="padding:2px 7px;border-radius:6px;background:${sc.bg};color:${sc.badgeColor};font-weight:700;">${sc.name}</span></td><td class="mono-num">${sc.rate.toFixed(2)}%</td><td class="mono-num">${netR.toFixed(2)}%</td><td class="mono-num" style="font-weight:800;">${fmtUSD(s.endBalance)}</td><td class="mono-num">${fmtUSD(s.totalContributed)}</td><td class="mono-num" style="color:#00873e;font-weight:700;">+${fmtUSD(s.totalInterest)}</td><td class="mono-num">${fmtUSD(s.realBalance)}</td><td class="mono-num">${fmtUSD(s.swrMonthly)}/m</td></tr>`;
+          return `<tr class="${sc.isBase ? 'milestone-row' : ''}"><td><span style="padding:2px 7px;border-radius:6px;background:${sc.bg};color:${sc.badgeColor};font-weight:700;">${sc.name}</span></td><td class="mono-num">${sc.rate.toFixed(2)}%</td><td class="mono-num">${netR.toFixed(2)}%</td><td class="mono-num" style="font-weight:800;">${fmtUSD(s.endBalance)}</td><td class="mono-num">${fmtUSD(s.totalContributed)}</td><td class="mono-num" style="color:${s.totalInterest >= 0 ? '#00873e' : '#e11d48'};font-weight:700;">${fmtSignedUSD(s.totalInterest)}</td><td class="mono-num">${fmtUSD(s.realBalance)}</td><td class="mono-num">${fmtUSD(s.swrMonthly)}/m</td></tr>`;
         }
       }).join('');
     }
@@ -5355,7 +5378,11 @@
           return `<div style="padding:8px 10px;border:1px solid #fecdd3;background:#fff1f2;border-radius:8px;display:flex;justify-content:space-between;align-items:center;"><div><div style="font-size:11px;font-weight:800;color:#9f1239;">${isEn() ? `Wait ${d} ${d === 1 ? 'year' : 'years'} (${rem}y left)` : `Esperar ${d} ${d === 1 ? 'año' : 'años'} (quedan ${rem}a)`}</div><div style="font-size:10px;color:#be123c;">${isEn() ? 'Required PMT rises to' : 'Cuota sube a'} <strong class="mono-num">${fmtUSD(dg.requiredPmt)}${fMeta.shortUnit}</strong></div></div><div class="mono-num" style="font-size:11.5px;font-weight:800;color:#e11d48;">+${fmtUSD(dg.requiredPmt - goalResult.requiredPmt)}${fMeta.shortUnit}</div></div>`;
         } else {
           const ds = FinancialEngine.simulate({ c0: state.c0, pmt: state.pmt, years: rem, annualRate: state.annualRate, ter: state.ter, inflation: state.inflation, stepUp: state.stepUp, periodsPerYear: fMeta.periods, method: state.method, timing: state.timing });
-          return `<div style="padding:8px 10px;border:1px solid #fecdd3;background:#fff1f2;border-radius:8px;display:flex;justify-content:space-between;align-items:center;"><div><div style="font-size:11px;font-weight:800;color:#9f1239;">${isEn() ? `Wait ${d} ${d === 1 ? 'year' : 'years'} (${rem}y invested)` : `Esperar ${d} ${d === 1 ? 'año' : 'años'} (${rem}a invirtiendo)`}</div><div style="font-size:10px;color:#be123c;">${isEn() ? 'You reach' : 'Logras'} <strong class="mono-num">${fmtCompactUSD(ds.endBalance)}</strong> ${isEn() ? 'instead of' : 'en vez de'} ${fmtCompactUSD(sim.endBalance)}</div></div><div class="mono-num" style="font-size:11.5px;font-weight:800;color:#e11d48;">-${fmtUSD(sim.endBalance - ds.endBalance)}</div></div>`;
+          const refVal = showReal ? sim.realBalance : sim.endBalance;
+          const dsVal = showReal ? ds.realBalance : ds.endBalance;
+          const costDelta = refVal - dsVal;
+          const deltaStr = costDelta >= 0 ? `-${fmtUSD(costDelta)}` : fmtSignedUSD(Math.abs(costDelta));
+          return `<div style="padding:8px 10px;border:1px solid #fecdd3;background:#fff1f2;border-radius:8px;display:flex;justify-content:space-between;align-items:center;"><div><div style="font-size:11px;font-weight:800;color:#9f1239;">${isEn() ? `Wait ${d} ${d === 1 ? 'year' : 'years'} (${rem}y invested)` : `Esperar ${d} ${d === 1 ? 'año' : 'años'} (${rem}a invirtiendo)`}</div><div style="font-size:10px;color:#be123c;">${isEn() ? 'You reach' : 'Logras'} <strong class="mono-num">${fmtCompactUSD(dsVal)}</strong> ${isEn() ? 'instead of' : 'en vez de'} ${fmtCompactUSD(refVal)}</div></div><div class="mono-num" style="font-size:11.5px;font-weight:800;color:#e11d48;">${deltaStr}</div></div>`;
         }
       }).join('') : `<div style="font-size:11.5px;color:#64748b;">${isEn() ? 'Increase horizon to view cost of waiting.' : 'Amplía el horizonte para ver el costo de esperar.'}</div>`;
     }
@@ -5416,8 +5443,8 @@
           <td class="mono-num">${fmtUSD(r.periodicPmt)}${fMeta.shortUnit}</td>
           <td class="mono-num">${fmtUSD(r.yearContrib)}</td>
           <td class="mono-num">${fmtUSD(r.totalContributed)}</td>
-          <td class="mono-num" style="color:#00873e;font-weight:600;">+${fmtUSD(r.yearInterest)}</td>
-          <td class="mono-num" style="color:#00873e;font-weight:700;">+${fmtUSD(r.totalInterest)}</td>
+          <td class="mono-num" style="color:${r.yearInterest >= 0 ? '#00873e' : '#e11d48'};font-weight:600;">${fmtSignedUSD(r.yearInterest)}</td>
+          <td class="mono-num" style="color:${r.totalInterest >= 0 ? '#00873e' : '#e11d48'};font-weight:700;">${fmtSignedUSD(r.totalInterest)}</td>
           <td class="mono-num" style="font-weight:800;">${fmtUSD(r.endBalance)}</td>
           <td class="mono-num" style="color:#475569;">${fmtUSD(r.realBalance)}</td>
         </tr>`).join('');
@@ -5836,16 +5863,21 @@
         return;
       }
       bar.style.display = 'flex';
-      const pos = benchComp.alphaNominal >= 0;
+      const useReal = state.viewMode === 'real';
+      const benchBal = useReal ? benchComp.sp500Sim.realBalance : benchComp.sp500Sim.endBalance;
+      const alphaAmt = useReal ? benchComp.alphaReal : benchComp.alphaNominal;
+      const alphaPctVal = benchBal > 0 ? (alphaAmt / benchBal) * 100 : 0;
+      const pos = alphaAmt >= 0;
       const alphaColor = pos ? '#00873e' : '#e11d48';
       const sign = pos ? '+' : '-';
+      const viewTag = useReal ? (isEn() ? ' · Real' : ' · Real') : '';
       bar.innerHTML = isEn()
-        ? `<div><strong>Benchmark vs. S&amp;P 500 (VOO ${benchComp.sp500Rate.toFixed(1)}%):</strong> <span class="mono-num" style="font-weight:800;">${fmtUSD(benchComp.sp500Sim.endBalance)}</span></div>
-           <div><strong>Alpha:</strong> <span class="mono-num" style="font-weight:800;color:${alphaColor};">${sign}${fmtUSD(Math.abs(benchComp.alphaNominal))} (${sign}${Math.abs(benchComp.alphaPct).toFixed(1)}%)</span></div>
+        ? `<div><strong>Benchmark vs. S&amp;P 500 (VOO ${benchComp.sp500Rate.toFixed(1)}%${viewTag}):</strong> <span class="mono-num" style="font-weight:800;">${fmtUSD(benchBal)}</span></div>
+           <div><strong>Alpha:</strong> <span class="mono-num" style="font-weight:800;color:${alphaColor};">${sign}${fmtUSD(Math.abs(alphaAmt))} (${sign}${Math.abs(alphaPctVal).toFixed(1)}%)</span></div>
            <div><strong>Volatility σ:</strong> <span class="mono-num">${benchComp.portfolioVol.toFixed(1)}% vs. ${benchComp.sp500Vol.toFixed(1)}%</span></div>
            <div><strong>Return/Risk (Sharpe vs 4.2%):</strong> <span class="mono-num" style="font-weight:800;color:#0052ff;">${benchComp.portfolioSharpe.toFixed(2)}</span> vs. <span class="mono-num">${benchComp.sp500Sharpe.toFixed(2)}</span></div>`
-        : `<div><strong>Referencia S&amp;P 500 (VOO ${benchComp.sp500Rate.toFixed(1)}%):</strong> <span class="mono-num" style="font-weight:800;">${fmtUSD(benchComp.sp500Sim.endBalance)}</span></div>
-           <div><strong>Diferencia (Alpha):</strong> <span class="mono-num" style="font-weight:800;color:${alphaColor};">${sign}${fmtUSD(Math.abs(benchComp.alphaNominal))} (${sign}${Math.abs(benchComp.alphaPct).toFixed(1)}%)</span></div>
+        : `<div><strong>Referencia S&amp;P 500 (VOO ${benchComp.sp500Rate.toFixed(1)}%${viewTag}):</strong> <span class="mono-num" style="font-weight:800;">${fmtUSD(benchBal)}</span></div>
+           <div><strong>Diferencia (Alpha):</strong> <span class="mono-num" style="font-weight:800;color:${alphaColor};">${sign}${fmtUSD(Math.abs(alphaAmt))} (${sign}${Math.abs(alphaPctVal).toFixed(1)}%)</span></div>
            <div><strong>Volatilidad σ:</strong> <span class="mono-num">${benchComp.portfolioVol.toFixed(1)}% vs. ${benchComp.sp500Vol.toFixed(1)}%</span></div>
            <div><strong>Ratio Retorno/Riesgo (Sharpe vs 4.2%):</strong> <span class="mono-num" style="font-weight:800;color:#0052ff;">${benchComp.portfolioSharpe.toFixed(2)}</span> vs. <span class="mono-num">${benchComp.sp500Sharpe.toFixed(2)}</span></div>`;
     }
@@ -6096,7 +6128,7 @@
         tooltip.innerHTML = `<div style="font-weight:800;color:#00b4d8;margin-bottom:3px;">${isEn() ? 'Year' : 'Año'} ${closest.year} (${closest.periodsCount} ${closest.periodLabel})</div>
           <div style="display:flex;justify-content:space-between;gap:10px;"><span>${isEn() ? 'Balance:' : 'Patrimonio:'}</span><strong class="mono-num">${fmtUSD(closest.nominal)}</strong></div>
           <div style="display:flex;justify-content:space-between;gap:10px;"><span>${isEn() ? 'Contributed:' : 'Aportado:'}</span><span class="mono-num">${fmtUSD(closest.contributed)}</span></div>
-          <div style="display:flex;justify-content:space-between;gap:10px;color:#5eead4;"><span>${isEn() ? 'Gain:' : 'Ganancia:'}</span><strong class="mono-num">+${fmtUSD(closest.interest)}</strong></div>
+          <div style="display:flex;justify-content:space-between;gap:10px;color:${closest.interest >= 0 ? '#5eead4' : '#fda4af'};"><span>${isEn() ? 'Gain:' : 'Ganancia:'}</span><strong class="mono-num">${fmtSignedUSD(closest.interest)}</strong></div>
           <div style="display:flex;justify-content:space-between;gap:10px;color:#fcd34d;"><span>${isEn() ? 'Real Today:' : 'Real Hoy:'}</span><span class="mono-num">${fmtUSD(closest.real)}</span></div>${extraBench}${extraMc}`;
       });
       canvas.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
@@ -6312,7 +6344,7 @@
           : `• Asset: ${(state.assetId === 'custom' ? state.customName : getAssetName(preset))}`,
         `• Frequency: ${fMeta.name} · Contribution: ${fmtUSD(mainSim.pmt)}${fMeta.unitSuffix} (${fmtUSD(mainSim.pmt * fMeta.periods)}/yr)`,
         `• Horizon: ${mainSim.years} years · Net Return: ${mainSim.netAnnualRatePct.toFixed(2)}%`,
-        `• Capital Contributed: ${fmtUSD(mainSim.totalContributed)} · Compound Interest: +${fmtUSD(mainSim.totalInterest)}`,
+        `• Capital Contributed: ${fmtUSD(mainSim.totalContributed)} · Compound Interest: ${fmtSignedUSD(mainSim.totalInterest)}`,
         `• Final Nominal Balance: ${fmtUSD(mainSim.endBalance)} (Today's purchasing power: ${fmtUSD(mainSim.realBalance)})`,
         ...(mcLineEn ? [mcLineEn] : []),
         `• Passive Income (4% SWR): ${fmtUSD(mainSim.swrMonthly)}/mo`,
@@ -6325,7 +6357,7 @@
           : `• Activo: ${(state.assetId === 'custom' ? state.customName : preset.name)}`,
         `• Frecuencia: ${fMeta.name} · Aporte: ${fmtUSD(mainSim.pmt)}${fMeta.unitSuffix} (${fmtUSD(mainSim.pmt * fMeta.periods)}/año)`,
         `• Horizonte: ${mainSim.years} años · Retorno Neto: ${mainSim.netAnnualRatePct.toFixed(2)}%`,
-        `• Capital Aportado: ${fmtUSD(mainSim.totalContributed)} · Interés Compuesto: +${fmtUSD(mainSim.totalInterest)}`,
+        `• Capital Aportado: ${fmtUSD(mainSim.totalContributed)} · Interés Compuesto: ${fmtSignedUSD(mainSim.totalInterest)}`,
         `• Patrimonio Final Nominal: ${fmtUSD(mainSim.endBalance)} (Poder de compra hoy: ${fmtUSD(mainSim.realBalance)})`,
         ...(mcLineEs ? [mcLineEs] : []),
         `• Renta Pasiva 4% SWR: ${fmtUSD(mainSim.swrMonthly)}/mes`,
