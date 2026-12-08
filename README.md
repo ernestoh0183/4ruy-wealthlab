@@ -1,6 +1,6 @@
 # 4Ruy WealthLab — Simulador Institucional de Carteras Mixtas, Monte Carlo y Metas de Inversión
 
-[![Version](https://img.shields.io/badge/version-9.0-0052ff)](https://www.4ruy.com/)
+[![Version](https://img.shields.io/badge/version-9.0.1-0052ff)](https://www.4ruy.com/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0%20(Zero%20CDN%20%7C%20Vanilla%20JS%20%2B%20PHP)-00b4d8)](#3-el-porqu%C3%A9-de-cada-decisi%C3%B3n-t%C3%A9cnica)
 [![QA Audit](https://img.shields.io/badge/QA%20Determinista-100%20%2F%20100-00873e)](#9-seguridad-dise%C3%B1o-visual-y-matriz-de-auditor%C3%ADa-qa-100--100)
 [![Bilingual](https://img.shields.io/badge/idiomas-ES%20%7C%20EN-052467)](#4-referencia-completa-de-par%C3%A1metros-y-controles)
@@ -151,9 +151,9 @@ sequenceDiagram
 | **Motor Monte Carlo con semilla `Mulberry32` + GBM log-normal** | Paso mensual $\Delta t = 1/12$, deriva ajustada por Itô ($\mu - \tfrac{1}{2}\sigma^2$) y generador pseudoaleatorio de 32 bits `Mulberry32` + Box-Muller exacto. | Un simulador puramente aleatorio impediría auditar regresiones. Con semilla determinista por defecto (`42026`) se comprueba contra un oráculo en Python al centavo, se demuestra que $\sigma \to 0$ converge exactamente al cálculo determinista, y el usuario puede generar nuevas trayectorias con **↻ Nueva Semilla**. |
 | **Matriz de correlación $7 \times 7$ entre clases de activo** | `VOL_CORR_MATRIX` calcula $\sigma_p = \sqrt{w^T \Sigma w}$ en lugar de un promedio ponderado lineal de volatilidades. | Refleja el beneficio real de diversificar (ej. bonos `SGOV`/`BND`, oro `GLD`, dividendos y cripto); de lo contrario, añadir bonos no reduciría correctamente la dispersión en Monte Carlo. |
 | **Ventana histórica predeterminada de `10 años`** | `inputHistoryYears` (`value="10"`), pill `10a` activo, `CACHE_KEY: 'wealthlab_live_cagr_v3'` y `$requestedYears` default `10` en PHP. | Una ventana de 5 años queda sesgada por un único ciclo alcista post-COVID; **10 años** captura un ciclo completo (expansión, COVID-2020, bajista 2022 y recuperación), generando `CAGR` y `annualVol` mucho más realistas para proyección y Monte Carlo (activos más jóvenes siguen usando `Xa máx.`). |
-| **Autocompletado híbrido (`?suggest=` + índice local)** | Combina coincidencias en `ASSET_PRESETS`, búsqueda en vivo vía `api_market.php?suggest=` (Yahoo Finance Search v1 con caché 12h) e índice curado `POPULAR_SEARCH_INDEX` (50+ símbolos). | Evita que el usuario tenga que memorizar símbolos bursátiles: puede escribir `"Coca"`, `"Mercado Libre"`, `"Nubank"` o `"Cardano"` tanto con PHP activo como en modo estático local, y eliminar sus tickers añadidos con el botón `×`. |
+| **Autocompletado híbrido (`?suggest=` + índice local)** | Combina coincidencias en `ASSET_PRESETS`, búsqueda en vivo vía `api_market.php?suggest=` (Yahoo Finance Search v1 con caché 12h) e índice curado `POPULAR_SEARCH_INDEX` (49 símbolos adicionales curados; 85 indexados localmente junto al catálogo base). | Evita que el usuario tenga que memorizar símbolos bursátiles: puede escribir `"Coca"`, `"Mercado Libre"`, `"Nubank"` o `"Cardano"` tanto con PHP activo como en modo estático local, y eliminar sus tickers añadidos con el botón `×`. |
 | **Enlace compartible + Auto-Save con guardia `isHydratingState`** | `buildShareUrl()` / `applyStateFromUrl()` serializan toda la simulación en parámetros URL; `wealthlab_session_v1` guarda automáticamente la última sesión tras finalizar el primer render. | Permite compartir carteras exactas con un clic sin base de datos y recordar el último trabajo al recargar, mientras `isHydratingState` garantiza que cargar la página limpia no contamine el almacenamiento antes de que el usuario interactúe y `#btnResetDefaults` limpie todo al estado base. |
-| **Benchmark vs. S&P 500 (`VOO`) & Backtest DCA mensual** | Toggle `#chkBenchmarkSp500` superpone `VOO` y calcula Alpha/Sharpe; `#historicalBacktestSection` simula DCA mes a mes sobre 120 meses (`2016–2025` o series reales `?series=1`). | Responde directamente si el riesgo extra de una cartera supera o no a invertir pasivamente en el S&P 500, tanto en proyección matemática como atravesando caídas históricas reales. |
+| **Benchmark vs. S&P 500 (`VOO`) & Backtest DCA mensual** | Toggle `#chkBenchmarkSp500` superpone `VOO` y calcula Alpha/Sharpe; `#historicalBacktestSection` simula DCA mes a mes sobre 120 meses (`2016–2025` o series reales `?series=1`, deduplicando cierres por mes `YYYY-MM` al último timestamp). | Responde directamente si el riesgo extra de una cartera supera o no a invertir pasivamente en el S&P 500, tanto en proyección matemática como atravesando caídas históricas reales. |
 | **Instantáneas `@2x` en PNG para PDF (`#printChartImg`, `#printMcFanImg`, `#printMcHistImg`, `#printBacktestImg`)** | Al renderizar o imprimir (`beforeprint`), los Canvas 2D se exportan a `<img class="print-only-chart">` de doble densidad y en `@media print` se ocultan barras laterales, inputs y desplegables. | Los navegadores frecuentemente escalan o recortan `<canvas>` interactivos al generar PDF. Renderizar imágenes `@2x` dedicadas en hoja `Letter Portrait` produce reportes ejecutivos nítidos aptos para entregar a un cliente. |
 | **Logos embebidos en Base64 dentro de `index.html`** | Los 3 activos visuales de **4Ruy** y **rodrigo.us** se almacenan como `data:image/png;base64` y `data:image/jpeg;base64` dentro del propio HTML. | Garantiza portabilidad total en un único `index.html` sin rutas rotas ni carpetas `assets/` obligatorias en el repositorio público o al abrirlo localmente. |
 
@@ -174,8 +174,8 @@ sequenceDiagram
 | **Aporte por Periodo ($\text{PMT}$)** (`inputPmt`) | `$0` – `$10,000,000` | `$100` | Monto aportado en cada periodo según la frecuencia seleccionada (en modo *Forward*). |
 | **Meta Financiera Objetivo** (`inputTarget`) | `$0` – `$10,000,000,000` | `$1,000,000` | Patrimonio objetivo a alcanzar (nominal o en dólares de hoy según vista activa) en modo *Goal-Seek*. |
 | **Horizonte en Años ($T$)** (`inputYears`) | `1` – `60` (entero) | `10` | Duración total del plan; acotado a 60 años para evitar desbordamientos exponenciales irreales. |
-| **Tasa Anual Bruta ($r$)** (`inputRate`) | `0%` – `60%` | `13.66%` (cartera base) | Retorno bruto esperado antes de comisiones (`TER`). En cartera mixta se calcula como $\sum w_k r_k$. |
-| **Comisión / Expense Ratio (`TER`)** (`inputTer`) | `0%` – `10%` | `0.016%` (cartera base) | Comisión anual neta descontada de la tasa bruta ($r_{\text{net}} = r - \text{TER}$). |
+| **Tasa Anual Bruta ($r$)** (`inputRate`) | `0%` – `60%` | `13.66%` (cartera base) | Retorno bruto esperado antes de comisiones (`TER`). En cartera mixta se calcula como $\sum w_k r_k$; si se edita manualmente, se propaga con etiqueta `(manual)` al desglose de cartera y Radar Multi-Activo. |
+| **Comisión / Expense Ratio (`TER`)** (`inputTer`) | `0%` – `10%` | `0.016%` (cartera base) | Comisión anual neta descontada de la tasa bruta ($r_{\text{net}} = r - \text{TER}$). Escenarios con tasa neta negativa ($r < \text{TER}$) componen y se formatean limpiamente (`fmtSignedUSD` / `fmtSignedCompactUSD`) sin `+-` ni `$-`. |
 | **Inflación Anual Estimada** (`inputInflation`) | `0%` – `30%` | `3.0%` | Deflacta el patrimonio futuro para estimar poder adquisitivo real en dólares de hoy. |
 | **Incremento Anual del Aporte (`Step-Up`)** (`inputStepUp`) | `0%` – `30%` | `0.0%` | Incremento anual compuesto sobre el aporte periódico (ej. acompañar subidas salariales). |
 | **Impuesto sobre Ganancia** (`inputTaxRate`) | `0%` – `60%` | `0.0%` | Estima la retención fiscal sobre la plusvalía acumulada al rescate final. |
@@ -278,6 +278,7 @@ $$r_{\text{m,base}} = (1 + i_p)^{P/12} - 1, \qquad \mu_{\text{paso}} = \ln(1 + r
 - $Z_t \sim \mathcal{N}(0,1)$ se genera con `Mulberry32` + transformada **Box-Muller con reserva en caché**, permitiendo paridad exacta entre JavaScript y Python.
 - En cada paso se calcula la caída pico-a-valle (*Drawdown*) y al finalizar las $N$ simulaciones se extraen percentiles lineales interpolados (**P10, P25, P50, P75, P90**), la probabilidad de superar meta/capital y un **histograma de 20 rangos** entre `P02` y `P98`.
 - **Resultados Monte Carlo verificados en caso base (10 años, `1,000` sims, semilla `42026`, $\sigma_p = 25.5\%$):** **P10 `$51,451.98`** · **Mediana P50 `$94,520.86`** *(arrastre de volatilidad frente a `$110,768.23` lineal)* · **P90 `$192,780.31`** · **Probabilidad de superar capital `89.5%`** · **Caída máxima mediana `-28.5%`**.
+- **Nota de convergencia temporal ($\sigma = 0$):** dado que `runMonteCarlo` avanza en pasos mensuales ($\Delta t = 1/12$), con flujo semanal (`52/año`) y $\sigma = 0$ produce **`$110,284.96`** frente a **`$110,768.23`** del motor lineal semanal (`-0.44%` por *timing* de flujo intra-mensual), mientras que con frecuencia mensual (`periodsPerYear = 12`) converge con diferencia `< $0.01`.
 
 ### 5.4 Matriz de Choques en Pruebas de Estrés Histórico (`computeStressTests`)
 
@@ -291,13 +292,13 @@ $$r_{\text{m,base}} = (1 + i_p)^{P/12} - 1, \qquad \mu_{\text{paso}} = \ln(1 + r
 
 Al invertir exactamente la misma cuota periódica $\text{PMT}$ y capital inicial $C_0$ en el S&P 500 (`VOO`, tasa `10.2%`, TER `0.03%`, $\sigma_{\text{VOO}} = 16.5\%$):
 $$\text{Alpha}_{\text{nom}} = \text{FV}_{\text{cartera}} - \text{FV}_{\text{VOO}}, \qquad \text{Sharpe}_{\text{simpl.}} = \frac{r_{\text{net}} - r_f}{\sigma}, \qquad r_f = 4.2\%\text{ (T-Bill / SGOV)}$$
-- **Resultados verificados en caso base (10 años, `$100/sem`):** Cartera **`$110,768.23`** vs. S&P 500 **`$90,099.73`** · **Alpha `+$20,668.49` (`+22.9%`)** · **Sharpe simplificado `0.37` vs. `0.36`**.
+- **Resultados verificados en caso base (10 años, `$100/sem`):** Cartera **`$110,768.23`** vs. S&P 500 **`$90,099.73`** · **Alpha `+$20,668.49` (`+22.9%`)** · **Sharpe simplificado `0.37` vs. `0.36`**. En vista real ajustada por inflación (`viewMode = 'real'`, `3%` anual): Cartera real **`$82,421.96`** vs. S&P 500 real **`$67,042.66`** · **Alpha real `+$15,379.30`**.
 
 ### 5.6 Backtesting Histórico Real — DCA Mensual (`runHistoricalBacktest`)
 
 Evalúa mes a mes durante los últimos $\min(10, T)$ años (`2016-01` a `2025-12`, `120` meses por defecto) con flujo equivalente mensual $\text{PMT}_{\text{mes}} = \frac{\text{PMT}\cdot P}{12}(1+g)^{\lfloor t/12 \rfloor}$ y descuento de comisión mensual $\text{TER}/12$:
 $$r_{\text{net}, t} = \max\!\left(-0.99,\; \sum_{k} w_k\, r_{k, t} - \frac{\text{TER}_p}{12}\right), \qquad \text{TWR CAGR} = \left(\prod_{t=1}^{M}(1+r_{\text{net}, t})\right)^{12/M} - 1$$
-- En modo estático utiliza la matriz calibrada `HISTORICAL_CLASS_RETURNS` (`120` meses reflejando 2016–2019, COVID-2020 y Bajista 2022); al sincronizar con `api_market.php`, actualiza el backtest mediante `?series=1` usando cierres mensuales reales alineados de Yahoo/Kraken.
+- En modo estático utiliza la matriz calibrada `HISTORICAL_CLASS_RETURNS` (`120` meses reflejando 2016–2019, COVID-2020 y Bajista 2022); al sincronizar con `api_market.php`, actualiza el backtest mediante `?series=1` usando cierres mensuales reales alineados de Yahoo/Kraken con deduplicación estricta por mes `YYYY-MM` (`toMonthReturnMap`, conservando el último timestamp de cada mes para evitar que el cierre parcial del mes en curso distorsione retornos consecutivos).
 - **Resultados verificados en caso base (10 años `2016-01 → 2025-12`, `$52,000` aportados):** Patrimonio realizado **`$299,176.35`** (`$222,615.30` reales) vs. S&P 500 **`$115,768.54`** · **TWR CAGR `36.62%`** · **Caída Máx. `-34.5%`** (mejor mes `+21.5%` / peor mes `-16.6%`).
 
 ---
@@ -322,7 +323,7 @@ $$r_{\text{net}, t} = \max\!\left(-0.99,\; \sum_{k} w_k\, r_{k, t} - \frac{\text
 
 4. **Modo 4 — Series mensuales alineadas para Backtesting Real:**
    - `GET api_market.php?series=1&ids=btc,schd,ko,swppx,googl&years=10`
-   - Devuelve los pares `[timestamp, close]` recortados a la ventana solicitada (manteniendo 1 punto previo al corte para calcular el retorno del primer mes) tanto para los 36 activos base como para tickers personalizados en caché, incluyendo siempre `sp500` (`VOO`) como referencia.
+   - Devuelve los pares `[timestamp, close]` deduplicados por clave mensual `YYYY-MM` (`gmdate('Y-m', $ts)` en `extract_yahoo_series()` y `extract_kraken_series()`, conservando el cierre más reciente de cada mes) y recortados a la ventana solicitada (manteniendo 1 punto previo al corte para calcular el retorno del primer mes) tanto para los 36 activos base como para tickers personalizados en caché, incluyendo siempre `sp500` (`VOO`) como referencia.
 
 ### Cálculos de retorno y volatilidad en servidor
 - **CAGR real (`rawCagr`):** acotado a `[0.0%, 80.0%]` y redondeado a 2 decimales.
@@ -511,8 +512,8 @@ Cada activo mantiene **paridad exacta 1 a 1** en `ASSET_PRESETS` (`index.html`),
 
 | Archivo | Propósito | ¿Necesario en producción web? |
 | :--- | :--- | :---: |
-| [`index.html`](./index.html) | Aplicación completa (UI bilingüe, motores determinista + Monte Carlo + Estrés, Canvas 2D, logos **4Ruy** y **rodrigo.us** embebidos en Base64 y CSS `@media print`). | **Sí (obligatorio)** |
-| [`api_market.php`](./api_market.php) | Proxy PHP multi-ventana (`1–30a`), cálculo de `rawCagr` / `cappedCagr` / `annualVol`, buscador de tickers e IPOs y caché JSON 24h. | **Sí (recomendado; sin PHP funciona la base 2026 + respaldo cripto directo)** |
+| [`index.html`](./index.html) | Aplicación completa (UI bilingüe, motores determinista + Monte Carlo + Estrés + Benchmark `VOO` + Backtest DCA 120m, autocompletado inteligente, URL compartible + Auto-Save, Canvas 2D, logos **4Ruy** y **rodrigo.us** en Base64 y CSS `@media print`). | **Sí (obligatorio)** |
+| [`api_market.php`](./api_market.php) | Proxy PHP multi-ventana (`1–30a`, default `10a`), cálculo de `rawCagr` / `cappedCagr` / `annualVol`, `?suggest=`, `?series=1` (deduplicado `YYYY-MM`), buscador de tickers/IPOs y caché JSON 24h. | **Sí (recomendado; sin PHP funciona la base 2026 + respaldo cripto directo)** |
 | [`README.md`](./README.md) | Documentación técnica completa, especificación matemática y guía de despliegue. | No |
 | [`.gitignore`](./.gitignore) | Exclusiones de cachés runtime (`market_*_cache.json`), salidas de auditoría y temporales. | No |
 | [`LICENSE`](./LICENSE) | Licencia MIT oficial del proyecto. | No |
@@ -533,7 +534,7 @@ Cada activo mantiene **paridad exacta 1 a 1** en `ASSET_PRESETS` (`index.html`),
    ```bash
    php -S 127.0.0.1:8080
    ```
-   - Visita `http://127.0.0.1:8080/index.html` y verifica el endpoint en `http://127.0.0.1:8080/api_market.php?years=5`.
+   - Visita `http://127.0.0.1:8080/index.html` y verifica el endpoint en `http://127.0.0.1:8080/api_market.php?years=10`.
 
 ### Despliegue en DreamHost (o cualquier hosting Apache/Nginx + PHP 7.4+ / 8.x)
 
@@ -551,11 +552,11 @@ Cada activo mantiene **paridad exacta 1 a 1** en `ASSET_PRESETS` (`index.html`),
 
 | Criterio | Alcance verificado en código, Python y Chromium Headless | Puntuación |
 | :--- | :--- | :---: |
-| **C1. Exactitud Forward & Closed-Form** | 11 vectores contra oráculo Python (`$0.00` diff) + panel de auditoría en vivo | `10 / 10` |
-| **C2. Goal-Seek, Carteras, Riesgo, Monte Carlo, Benchmark & Backtest** | 4 vectores Goal-Seek + 6 portafolios + paridad `Mulberry32`/GBM (`P10`/`P50`/`P90`/Drawdown) + convergencia $\sigma=0$ + Benchmark `VOO` (Alpha/Sharpe) + Backtest 120m (`TWR`/`DD`) | `10 / 10` |
-| **C3. Catálogo 36 Activos & API Unificada + `annualVol`** | Paridad 1:1 HTML/`<select>`/`$CATALOG`, default `10a`, `?suggest=`, `?series=1`, `$KNOWN_CRYPTOS`, `extract_kraken_series`, `annualVol` y sin `?>` | `10 / 10` |
+| **C1. Exactitud Forward & Closed-Form** | 11 vectores canónicos + 206 casos adversariales/aleatorios en oráculo Python (error relativo máx. `~1.00e-12`, `$0.00` diff) + panel de auditoría en vivo | `10 / 10` |
+| **C2. Goal-Seek, Carteras, Riesgo, Monte Carlo, Benchmark & Backtest** | 4 vectores Goal-Seek + 6 portafolios + simetría `VOL_CORR_MATRIX` + paridad `Mulberry32`/GBM (`P10`/`P50`/`P90`/Drawdown) + convergencia $\sigma=0$ + Benchmark `VOO` (Alpha/Sharpe) + Backtest 120m (`TWR`/`DD`) con deduplicación `YYYY-MM` | `10 / 10` |
+| **C3. Catálogo 36 Activos & API Unificada + `annualVol`** | Paridad 1:1 HTML/`<select>`/`$CATALOG`, default `10a`, 49 símbolos únicos en `POPULAR_SEARCH_INDEX`, `?suggest=`, `?series=1` (dedup `YYYY-MM`), `$KNOWN_CRYPTOS`, `extract_kraken_series`, `annualVol`, cero `id` HTML duplicados y sin `?>` | `10 / 10` |
 | **C4. QA Funcional & Flujos Interactivos** | 7 casos rápidos, 6 frecuencias, autocompletado (`coca`/`mercado`), chips eliminables `×`, URL compartible + auto-save + reset, benchmark `VOO`, Backtest, MC y 3 stress tests | `10 / 10` |
-| **C5. Casos Borde, Clamping y Seguridad XSS** | Entradas negativas/extremas y parámetros URL maliciosos acotados, cero `NaN`/`Infinity`, payloads XSS bloqueados, 0 errores en consola JS | `10 / 10` |
+| **C5. Casos Borde, Clamping y Seguridad XSS** | Entradas negativas/extremas, tasa neta negativa ($r < \text{TER}$) sin `+-`/`$-`, override `(manual)` en desglose/Radar, coherencia en vista real (`VOO` / Costo de Esperar), parámetros URL maliciosos acotados, cero `NaN`/`Infinity`, XSS bloqueado y 0 errores JS | `10 / 10` |
 | **C6. Branding 4Ruy + Atribución `rodrigo.us`** | Logos embebidos renderizados (`naturalWidth > 0`), enlaces oficiales y SHA-256 consistente | `10 / 10` |
 | **C7. Aviso Legal y Descargo de Responsabilidad** | Franja superior, footer legal completo (ES/EN), propuesta copiada y visibilidad en PDF | `10 / 10` |
 | **C8. Responsive en 5 Viewports (`1440..360`)** | Cero desbordamiento horizontal (`scrollWidth <= clientWidth`) en `1440`, `1024`, `768`, `390` y `360` incluyendo Backtest, Benchmark bar y botón Enlace | `10 / 10` |
@@ -575,7 +576,8 @@ Cada activo mantiene **paridad exacta 1 a 1** en `ASSET_PRESETS` (`index.html`),
 - **v6.1:** Sistema visual nativo **4Ruy × rodrigo.us**, aviso legal reforzado y auditoría responsive en 5 viewports.
 - **v7.0:** Proceso unificado Stocks + Cripto (`Yahoo v8` + respaldo `Kraken` / `Bitstamp` / `Binance.US`), versión bilingüe completa `ES | EN`, exportación PDF ejecutiva y transparencia de rendimiento real vs. techo `35%`.
 - **v8.0:** Simulación estocástica **Monte Carlo (GBM log-normal + matriz de correlación $7 \times 7$)**, cálculo de **volatilidad histórica anualizada real (`annualVol`)** en PHP y JS, 3.ª pestaña interactiva + gráfico de abanico + histograma de 20 rangos + meta probabilística opcional + **pruebas de estrés histórico (2008 / 2020 / 2022)** y propagación integral en búsquedas dinámicas, PDF y resumen copiado.
-- **v9.0 (Actual — 100/100):** Ventana histórica predeterminada elevada a **10 años** (`1–30a`), **autocompletado inteligente por nombre o ticker** (`?suggest=` en PHP + 36 catálogo + 50 populares + chips eliminables `×`), **enlaces compartibles en URL** (`Copiar Enlace`) y **autoguardado de sesión** (`wealthlab_session_v1`), **Benchmark vs. S&P 500 (`VOO`)** con Sharpe simplificado, y sección completa de **Backtest Histórico Real (DCA mensual 120m + TWR + Drawdown)** conectada a series reales (`?series=1`).
+- **v9.0:** Ventana histórica predeterminada elevada a **10 años** (`1–30a`), **autocompletado inteligente por nombre o ticker** (`?suggest=` en PHP + 36 catálogo + 49 populares + chips eliminables `×`), **enlaces compartibles en URL** (`Copiar Enlace`) y **autoguardado de sesión** (`wealthlab_session_v1`), **Benchmark vs. S&P 500 (`VOO`)** con Sharpe simplificado, y sección completa de **Backtest Histórico Real (DCA mensual 120m + TWR + Drawdown)** conectada a series reales (`?series=1`).
+- **v9.0.1 (Actual — 100/100):** Endurecimiento de exactitud matemática y consistencia UI: deduplicación mensual estricta (`YYYY-MM`, conservando el último cierre mensual) en `extract_yahoo_series()`, `extract_kraken_series()` y `runHistoricalBacktest`; coherencia completa en vista real (`viewMode = 'real'`) para Benchmark S&P 500 (`VOO`) y Costo de Esperar; propagación exacta de override manual de tasa/TER (`(manual)`) en desglose de cartera y Radar Multi-Activo; formateo con signo exacto (`fmtSignedUSD` / `fmtSignedCompactUSD`) cuando $r < \text{TER}$; limpieza de duplicados en `POPULAR_SEARCH_INDEX` (49 símbolos únicos) y validación adversarial ampliada a 206 vectores (error relativo máx. `~1.00e-12`).
 
 ### Reglas críticas para contribuciones o mantenimiento futuro
 1. **Paridad 1 a 1 del catálogo:** todo nuevo activo base debe existir con la misma clave en `ASSET_PRESETS`, `<select id="selectAssetCatalog">` y `$CATALOG`.
