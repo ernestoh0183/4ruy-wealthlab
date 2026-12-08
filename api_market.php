@@ -5,17 +5,24 @@
  * Coloca este archivo junto a index.html en la misma carpeta de tu hosting DreamHost.
  *
  * Modos de uso:
- * 1) Catálogo base (36 activos) con ventana histórica configurable (1 a 30 años, por defecto 5):
- *    GET api_market.php                 (CAGR de 5 años, desde caché 24h)
+ * 1) Catálogo base (36 activos) con ventana histórica configurable (1 a 30 años, por defecto 10):
+ *    GET api_market.php                 (CAGR de 10 años, desde caché 24h)
  *    GET api_market.php?years=10        (CAGR de 10 años, cálculo instantáneo desde caché 24h)
  *    GET api_market.php?years=20        (CAGR de 20 años; si un activo tiene menos historia, usa su máximo real)
  *    GET api_market.php?years=30&force=1 (refresco forzado con enfriamiento mínimo de 60s)
  *
  * 2) Búsqueda dinámica de CUALQUIER ticker (stocks, ETFs, fondos, IPOs recientes, cripto):
  *    GET api_market.php?symbol=PLTR&years=10
- *    GET api_market.php?symbol=ANT&years=5
+ *    GET api_market.php?symbol=ANT&years=10
  *    - Valida estrictamente el símbolo (/^[A-Z0-9.\-\^=]{1,12}$/).
  *    - Guarda hasta 1,000 tickers personalizados en caché por 24 horas (con purga automática).
+ *
+ * 3) Autocompletado inteligente por nombre o símbolo:
+ *    GET api_market.php?suggest=coca%20cola
+ *    - Devuelve hasta 8 coincidencias normalizadas (EQUITY, ETF, MUTUALFUND, CRYPTOCURRENCY, INDEX) con caché 12h.
+ *
+ * 4) Series mensuales alineadas para Backtesting Histórico Real:
+ *    GET api_market.php?series=1&ids=btc,schd,ko,swppx,googl&years=10
  */
 
 error_reporting(0);
@@ -26,16 +33,18 @@ header('Cache-Control: public, max-age=1800');
 header('X-Content-Type-Options: nosniff');
 
 $CACHE_TTL_SECONDS = 86400;      // 24 horas
+$SUGGEST_TTL_SECONDS = 43200;    // 12 horas
 $FORCE_COOLDOWN_SECONDS = 60;    // Mínimo 60s entre refrescos forzados
 $HTTP_TIMEOUT_SECONDS = 9;
 
 $cacheDir = is_writable(__DIR__) ? __DIR__ : rtrim(sys_get_temp_dir(), '/\\');
 $historyCacheFile = $cacheDir . '/market_history_cache.json';
 $customCacheFile = $cacheDir . '/market_custom_cache.json';
+$suggestCacheFile = $cacheDir . '/market_suggest_cache.json';
 
 $requestedYears = isset($_GET['years']) && is_numeric($_GET['years'])
     ? (int)round((float)$_GET['years'])
-    : 5;
+    : 10;
 $requestedYears = max(1, min(30, $requestedYears));
 
 $CATALOG = [
@@ -527,6 +536,294 @@ function lookup_dynamic_symbol($symbol, $requestedYears, $timeoutSeconds, $nowIs
 $nowTs = time();
 $nowIso = gmdate('c', $nowTs);
 
+/**
+ * Carga la caché histórica del catálogo base o la refresca desde Yahoo/Kraken/Binance.US.
+ */
+function load_or_refresh_catalog_series($catalog, $historyCacheFile, $cacheTtl, $forceCooldown, $timeoutSec, $forceRefresh, $nowTs, $nowIso) {
+    $historyCache = null;
+    if (is_file($historyCacheFile) && is_readable($historyCacheFile)) {
+        $rawCache = @file_get_contents($historyCacheFile);
+        if ($rawCache !== false) {
+            $decoded = json_decode($rawCache, true);
+            if (is_array($decoded) && isset($decoded['updatedTs'], $decoded['series']) && is_array($decoded['series'])) {
+                $historyCache = $decoded;
+            }
+        }
+    }
+
+    $useCachedSeries = false;
+    $cacheAge = 0;
+    if ($historyCache !== null) {
+        $cacheAge = $nowTs - (int)$historyCache['updatedTs'];
+        $withinTtl = ($cacheAge >= 0 && $cacheAge < $cacheTtl);
+        $withinCooldown = ($cacheAge >= 0 && $cacheAge < $forceCooldown);
+        if ((!$forceRefresh && $withinTtl) || ($forceRefresh && $withinCooldown)) {
+            $useCachedSeries = true;
+        }
+    }
+
+    $seriesStore = [];
+    $sourcesStore = [];
+    $updatedIso = $nowIso;
+    $updatedTsOut = $nowTs;
+
+    if ($useCachedSeries) {
+        $seriesStore = $historyCache['series'];
+        $sourcesStore = $historyCache['sources'] ?? [];
+        $updatedIso = $historyCache['updatedAt'] ?? $nowIso;
+        $updatedTsOut = (int)$historyCache['updatedTs'];
+    } else {
+        $yahooUrls = [];
+        foreach ($catalog as $id => $meta) {
+            $yahooUrls[$id] = 'https://query1.finance.yahoo.com/v8/finance/chart/' . rawurlencode($meta['yahoo']) . '?range=max&interval=1mo';
+        }
+        $yahooBodies = fetch_urls_parallel($yahooUrls, $timeoutSec);
+        $cryptoFallbackUrls = [];
+        $failedCryptoIds = [];
+
+        foreach ($catalog as $id => $meta) {
+            $extracted = extract_yahoo_series($yahooBodies[$id] ?? null);
+            if ($extracted !== null && count($extracted['series']) >= 12) {
+                $seriesStore[$id] = $extracted['series'];
+                $sourcesStore[$id] = 'Yahoo';
+            } elseif ($meta['cc'] !== null) {
+                $failedCryptoIds[] = $id;
+                $cryptoFallbackUrls['k_' . $id] = 'https://api.kraken.com/0/public/OHLC?pair=' . rawurlencode(kraken_pair_for_coin($meta['cc'])) . '&interval=21600';
+                $cryptoFallbackUrls['b_' . $id] = 'https://api.binance.us/api/v3/klines?symbol=' . rawurlencode(strtoupper($meta['cc']) . 'USDT') . '&interval=1M&limit=360';
+            }
+        }
+
+        if (!empty($cryptoFallbackUrls)) {
+            $fbBodies = fetch_urls_parallel($cryptoFallbackUrls, $timeoutSec);
+            foreach ($failedCryptoIds as $id) {
+                $krExt = extract_kraken_series($fbBodies['k_' . $id] ?? null);
+                if ($krExt !== null) {
+                    $seriesStore[$id] = $krExt['series'];
+                    $sourcesStore[$id] = 'Kraken';
+                } else {
+                    $buExt = extract_binance_us_series($fbBodies['b_' . $id] ?? null);
+                    if ($buExt !== null) {
+                        $seriesStore[$id] = $buExt['series'];
+                        $sourcesStore[$id] = 'Binance.US';
+                    }
+                }
+            }
+        }
+
+        if ($historyCache !== null && isset($historyCache['series']) && is_array($historyCache['series'])) {
+            foreach ($catalog as $id => $meta) {
+                if (!isset($seriesStore[$id]) && isset($historyCache['series'][$id])) {
+                    $seriesStore[$id] = $historyCache['series'][$id];
+                    $sourcesStore[$id] = $historyCache['sources'][$id] ?? 'Yahoo';
+                }
+            }
+        }
+
+        if (!empty($seriesStore)) {
+            $cacheToSave = [
+                'updatedAt' => $nowIso,
+                'updatedTs' => $nowTs,
+                'series'    => $seriesStore,
+                'sources'   => $sourcesStore,
+            ];
+            @file_put_contents($historyCacheFile, json_encode($cacheToSave, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+        } elseif ($historyCache !== null) {
+            $seriesStore = $historyCache['series'];
+            $sourcesStore = $historyCache['sources'] ?? [];
+            $updatedIso = $historyCache['updatedAt'] ?? $nowIso;
+            $updatedTsOut = (int)$historyCache['updatedTs'];
+            $useCachedSeries = true;
+        }
+    }
+
+    return [
+        'seriesStore'     => $seriesStore,
+        'sourcesStore'    => $sourcesStore,
+        'updatedIso'      => $updatedIso,
+        'updatedTsOut'    => $updatedTsOut,
+        'useCachedSeries' => $useCachedSeries,
+        'cacheAge'        => $cacheAge,
+    ];
+}
+
+// =========================================================================
+// MODO 3: AUTOCOMPLETADO INTELIGENTE POR NOMBRE O SÍMBOLO (?suggest=QUERY)
+// =========================================================================
+if (isset($_GET['suggest'])) {
+    $rawQuery = trim(preg_replace('/\s+/', ' ', preg_replace('/[\x00-\x1F\x7F]/', '', (string)$_GET['suggest'])));
+    $qLen = strlen($rawQuery);
+    if ($qLen < 2 || $qLen > 40) {
+        http_response_code(400);
+        echo json_encode([
+            'status' => 'error',
+            'error'  => 'La búsqueda requiere entre 2 y 40 caracteres.',
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    $cacheKey = strtolower($rawQuery);
+    $suggestCache = [];
+    if (is_file($suggestCacheFile) && is_readable($suggestCacheFile)) {
+        $rawSugg = @file_get_contents($suggestCacheFile);
+        if ($rawSugg !== false) {
+            $decodedSugg = json_decode($rawSugg, true);
+            if (is_array($decodedSugg)) {
+                $suggestCache = $decodedSugg;
+            }
+        }
+    }
+
+    if (isset($suggestCache[$cacheKey]['updatedTs']) && ($nowTs - (int)$suggestCache[$cacheKey]['updatedTs']) < $SUGGEST_TTL_SECONDS) {
+        echo json_encode([
+            'status'  => 'ok',
+            'query'   => $rawQuery,
+            'cached'  => true,
+            'results' => $suggestCache[$cacheKey]['results'] ?? [],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
+    $searchUrl = 'https://query2.finance.yahoo.com/v1/finance/search?q=' . rawurlencode($rawQuery) . '&quotesCount=10&newsCount=0&enableFuzzyQuery=false';
+    $searchResp = fetch_urls_parallel(['s' => $searchUrl], $HTTP_TIMEOUT_SECONDS);
+    $results = [];
+    if (!empty($searchResp['s'])) {
+        $jsonS = json_decode($searchResp['s'], true);
+        $quotes = is_array($jsonS) && !empty($jsonS['quotes']) && is_array($jsonS['quotes']) ? $jsonS['quotes'] : [];
+        $allowedTypes = ['EQUITY', 'ETF', 'MUTUALFUND', 'CRYPTOCURRENCY', 'INDEX'];
+        $seenSym = [];
+        foreach ($quotes as $item) {
+            $qType = strtoupper((string)($item['quoteType'] ?? ''));
+            $sym = strtoupper(trim((string)($item['symbol'] ?? '')));
+            if (!in_array($qType, $allowedTypes, true) || !preg_match('/^[A-Z0-9.\-\^=]{1,12}$/', $sym)) {
+                continue;
+            }
+            if (isset($seenSym[$sym])) {
+                continue;
+            }
+            $seenSym[$sym] = true;
+            $name = trim((string)($item['shortname'] ?? $item['longname'] ?? $sym));
+            if ($qType === 'CRYPTOCURRENCY') {
+                $cls = 'crypto';
+            } elseif ($qType === 'ETF' || $qType === 'MUTUALFUND' || $qType === 'INDEX') {
+                $cls = 'etf_index';
+            } else {
+                $cls = 'growth_stock';
+            }
+            $results[] = [
+                'symbol'     => $sym,
+                'name'       => $name !== '' ? $name : $sym,
+                'quoteType'  => $qType,
+                'assetClass' => $cls,
+                'exchange'   => (string)($item['exchDisp'] ?? $item['exchange'] ?? ''),
+            ];
+            if (count($results) >= 8) {
+                break;
+            }
+        }
+    }
+
+    $suggestCache[$cacheKey] = ['updatedTs' => $nowTs, 'results' => $results];
+    foreach ($suggestCache as $k => $v) {
+        if (!isset($v['updatedTs']) || ($nowTs - (int)$v['updatedTs']) >= $SUGGEST_TTL_SECONDS) {
+            unset($suggestCache[$k]);
+        }
+    }
+    if (count($suggestCache) > 500) {
+        $suggestCache = array_slice($suggestCache, -500, null, true);
+    }
+    @file_put_contents($suggestCacheFile, json_encode($suggestCache, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+
+    echo json_encode([
+        'status'  => 'ok',
+        'query'   => $rawQuery,
+        'cached'  => false,
+        'results' => $results,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+// =========================================================================
+// MODO 4: SERIES MENSUALES ALINEADAS PARA BACKTESTING (?series=1&ids=...&years=10)
+// =========================================================================
+if (isset($_GET['series']) && ((string)$_GET['series'] === '1' || (string)$_GET['series'] === 'true')) {
+    $rawIds = isset($_GET['ids']) ? explode(',', (string)$_GET['ids']) : [];
+    $reqIds = [];
+    foreach ($rawIds as $rid) {
+        $cleanId = trim($rid);
+        if ($cleanId !== '' && preg_match('/^[a-zA-Z0-9.\-\^=_]{1,16}$/', $cleanId)) {
+            $reqIds[] = $cleanId;
+        }
+        if (count($reqIds) >= 12) {
+            break;
+        }
+    }
+    if (!in_array('sp500', $reqIds, true)) {
+        $reqIds[] = 'sp500';
+    }
+
+    $catState = load_or_refresh_catalog_series(
+        $CATALOG,
+        $historyCacheFile,
+        $CACHE_TTL_SECONDS,
+        $FORCE_COOLDOWN_SECONDS,
+        $HTTP_TIMEOUT_SECONDS,
+        false,
+        $nowTs,
+        $nowIso
+    );
+
+    $customCache = [];
+    if (is_file($customCacheFile) && is_readable($customCacheFile)) {
+        $rawCustom = @file_get_contents($customCacheFile);
+        if ($rawCustom !== false) {
+            $dec = json_decode($rawCustom, true);
+            if (is_array($dec)) {
+                $customCache = $dec;
+            }
+        }
+    }
+
+    $outSeries = [];
+    $outSources = [];
+    foreach ($reqIds as $rid) {
+        $lowId = strtolower($rid);
+        $rawS = null;
+        $src = 'Yahoo';
+        if (isset($catState['seriesStore'][$lowId])) {
+            $rawS = $catState['seriesStore'][$lowId];
+            $src = $catState['sourcesStore'][$lowId] ?? 'Yahoo';
+        } else {
+            $symGuess = strtoupper(strpos($lowId, 'usr_') === 0 ? substr($lowId, 4) : $rid);
+            if (isset($customCache[$symGuess]['series']) && is_array($customCache[$symGuess]['series'])) {
+                $rawS = $customCache[$symGuess]['series'];
+                $src = $customCache[$symGuess]['sourceBase'] ?? 'Yahoo';
+            }
+        }
+        if (is_array($rawS) && count($rawS) >= 12) {
+            $endTs = (int)$rawS[count($rawS) - 1][0];
+            $targetStartTs = $endTs - ($requestedYears * 31557600);
+            $startIdx = 0;
+            for ($i = 0; $i < count($rawS); $i++) {
+                if ((int)$rawS[$i][0] >= $targetStartTs) {
+                    $startIdx = max(0, $i - 1);
+                    break;
+                }
+            }
+            $outSeries[$lowId] = array_slice($rawS, $startIdx);
+            $outSources[$lowId] = $src;
+        }
+    }
+
+    echo json_encode([
+        'status'         => !empty($outSeries) ? 'ok' : 'degraded',
+        'requestedYears' => $requestedYears,
+        'updatedAt'      => $catState['updatedIso'],
+        'series'         => $outSeries,
+        'sources'        => $outSources,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
 // =========================================================================
 // MODO 2: BÚSQUEDA DINÁMICA POR ?symbol=TICKER&years=N
 // =========================================================================
@@ -611,104 +908,22 @@ if (isset($_GET['symbol']) && trim((string)$_GET['symbol']) !== '') {
 // MODO 1: CATÁLOGO BASE DE 36 ACTIVOS CON VENTANA HISTÓRICA CONFIGURABLE (1-30 AÑOS)
 // =========================================================================
 $forceRefresh = isset($_GET['force']) && ($_GET['force'] === '1' || $_GET['force'] === 'true');
-$historyCache = null;
-
-if (is_file($historyCacheFile) && is_readable($historyCacheFile)) {
-    $rawCache = @file_get_contents($historyCacheFile);
-    if ($rawCache !== false) {
-        $decoded = json_decode($rawCache, true);
-        if (is_array($decoded) && isset($decoded['updatedTs'], $decoded['series']) && is_array($decoded['series'])) {
-            $historyCache = $decoded;
-        }
-    }
-}
-
-$useCachedSeries = false;
-$cacheAge = 0;
-if ($historyCache !== null) {
-    $cacheAge = $nowTs - (int)$historyCache['updatedTs'];
-    $withinTtl = ($cacheAge >= 0 && $cacheAge < $CACHE_TTL_SECONDS);
-    $withinCooldown = ($cacheAge >= 0 && $cacheAge < $FORCE_COOLDOWN_SECONDS);
-    if ((!$forceRefresh && $withinTtl) || ($forceRefresh && $withinCooldown)) {
-        $useCachedSeries = true;
-    }
-}
-
-$seriesStore = [];
-$sourcesStore = [];
-$updatedIso = $nowIso;
-$updatedTsOut = $nowTs;
-
-if ($useCachedSeries) {
-    $seriesStore = $historyCache['series'];
-    $sourcesStore = $historyCache['sources'] ?? [];
-    $updatedIso = $historyCache['updatedAt'] ?? $nowIso;
-    $updatedTsOut = (int)$historyCache['updatedTs'];
-} else {
-    // Descargar historia completa mensual (range=max) en paralelo para los 36 activos una vez cada 24h
-    $yahooUrls = [];
-    foreach ($CATALOG as $id => $meta) {
-        $yahooUrls[$id] = 'https://query1.finance.yahoo.com/v8/finance/chart/' . rawurlencode($meta['yahoo']) . '?range=max&interval=1mo';
-    }
-    $yahooBodies = fetch_urls_parallel($yahooUrls, $HTTP_TIMEOUT_SECONDS);
-    $cryptoFallbackUrls = [];
-    $failedCryptoIds = [];
-
-    foreach ($CATALOG as $id => $meta) {
-        $extracted = extract_yahoo_series($yahooBodies[$id] ?? null);
-        if ($extracted !== null && count($extracted['series']) >= 12) {
-            $seriesStore[$id] = $extracted['series'];
-            $sourcesStore[$id] = 'Yahoo';
-        } elseif ($meta['cc'] !== null) {
-            $failedCryptoIds[] = $id;
-            $cryptoFallbackUrls['k_' . $id] = 'https://api.kraken.com/0/public/OHLC?pair=' . rawurlencode(kraken_pair_for_coin($meta['cc'])) . '&interval=21600';
-            $cryptoFallbackUrls['b_' . $id] = 'https://api.binance.us/api/v3/klines?symbol=' . rawurlencode(strtoupper($meta['cc']) . 'USDT') . '&interval=1M&limit=360';
-        }
-    }
-
-    if (!empty($cryptoFallbackUrls)) {
-        $fbBodies = fetch_urls_parallel($cryptoFallbackUrls, $HTTP_TIMEOUT_SECONDS);
-        foreach ($failedCryptoIds as $id) {
-            $krExt = extract_kraken_series($fbBodies['k_' . $id] ?? null);
-            if ($krExt !== null) {
-                $seriesStore[$id] = $krExt['series'];
-                $sourcesStore[$id] = 'Kraken';
-            } else {
-                $buExt = extract_binance_us_series($fbBodies['b_' . $id] ?? null);
-                if ($buExt !== null) {
-                    $seriesStore[$id] = $buExt['series'];
-                    $sourcesStore[$id] = 'Binance.US';
-                }
-            }
-        }
-    }
-
-    // Conservar series previas si algún activo falló temporalmente
-    if ($historyCache !== null && isset($historyCache['series']) && is_array($historyCache['series'])) {
-        foreach ($CATALOG as $id => $meta) {
-            if (!isset($seriesStore[$id]) && isset($historyCache['series'][$id])) {
-                $seriesStore[$id] = $historyCache['series'][$id];
-                $sourcesStore[$id] = $historyCache['sources'][$id] ?? 'Yahoo';
-            }
-        }
-    }
-
-    if (!empty($seriesStore)) {
-        $cacheToSave = [
-            'updatedAt' => $nowIso,
-            'updatedTs' => $nowTs,
-            'series'    => $seriesStore,
-            'sources'   => $sourcesStore,
-        ];
-        @file_put_contents($historyCacheFile, json_encode($cacheToSave, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
-    } elseif ($historyCache !== null) {
-        $seriesStore = $historyCache['series'];
-        $sourcesStore = $historyCache['sources'] ?? [];
-        $updatedIso = $historyCache['updatedAt'] ?? $nowIso;
-        $updatedTsOut = (int)$historyCache['updatedTs'];
-        $useCachedSeries = true;
-    }
-}
+$catState = load_or_refresh_catalog_series(
+    $CATALOG,
+    $historyCacheFile,
+    $CACHE_TTL_SECONDS,
+    $FORCE_COOLDOWN_SECONDS,
+    $HTTP_TIMEOUT_SECONDS,
+    $forceRefresh,
+    $nowTs,
+    $nowIso
+);
+$seriesStore = $catState['seriesStore'];
+$sourcesStore = $catState['sourcesStore'];
+$updatedIso = $catState['updatedIso'];
+$updatedTsOut = $catState['updatedTsOut'];
+$useCachedSeries = $catState['useCachedSeries'];
+$cacheAge = $catState['cacheAge'];
 
 $assetsOut = [];
 $liveCount = 0;

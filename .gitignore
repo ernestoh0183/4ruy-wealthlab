@@ -1,6 +1,7 @@
 # Cachés JSON generadas en tiempo de ejecución por api_market.php
 market_history_cache.json
 market_custom_cache.json
+market_suggest_cache.json
 
 # Archivos temporales y salidas de auditoría local
 qa_*.png
