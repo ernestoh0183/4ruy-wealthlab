@@ -1,0 +1,21 @@
+# Cachés JSON generadas en tiempo de ejecución por api_market.php
+market_history_cache.json
+market_custom_cache.json
+
+# Archivos temporales y salidas de auditoría local
+qa_*.png
+qa_*.pdf
+qa_*.json
+*.log
+*.tmp
+
+# Archivos del sistema operativo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editores / IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
