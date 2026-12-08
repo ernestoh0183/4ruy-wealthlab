@@ -2249,6 +2249,29 @@
       custom:  { id: 'custom',  ticker: 'CUSTOM',category: 'Personalizado',      assetClass: 'growth_stock',   riskScore: 65, annualVol: 22.0, name: 'Activo Personalizado',                   shortName: 'Stock Propio',     rate: 12.0, ter: 0.00, spread: 4.0,  dividendYield: 1.00, dataSource: 'verified', api: {}, description: 'Configuración libre para modelar cualquier acción o cartera propia.' }
     };
     window.ASSET_PRESETS = ASSET_PRESETS;
+    const BASE_ASSET_SNAPSHOT = {};
+    Object.keys(ASSET_PRESETS).forEach(k => {
+      const a = ASSET_PRESETS[k];
+      BASE_ASSET_SNAPSHOT[k] = {
+        rate: a.rate,
+        annualVol: a.annualVol,
+        dataSource: a.dataSource,
+        sourceLabel: a.sourceLabel
+      };
+    });
+    function restoreBuiltInAssetDefaults() {
+      Object.keys(BASE_ASSET_SNAPSHOT).forEach(k => {
+        const a = ASSET_PRESETS[k];
+        const snap = BASE_ASSET_SNAPSHOT[k];
+        if (!a || !snap) return;
+        a.rate = snap.rate;
+        a.annualVol = snap.annualVol;
+        a.dataSource = snap.dataSource;
+        a.sourceLabel = snap.sourceLabel;
+        delete a.rawCagr;
+        delete a.cappedCagr;
+      });
+    }
 
     const PORTFOLIO_PRESETS = {
       user_mix: [
@@ -2962,6 +2985,10 @@
         let isLiveSeries = false;
 
         if (liveSeriesMap && Array.isArray(liveSeriesMap.sp500) && liveSeriesMap.sp500.length >= 13) {
+          const ymIndex = (ym) => {
+            const p = String(ym).split('-');
+            return (Number(p[0]) * 12) + (Number(p[1]) - 1);
+          };
           const toMonthReturnMap = (pts) => {
             const byMonth = new Map();
             for (let i = 0; i < pts.length; i++) {
@@ -2979,6 +3006,8 @@
             const sortedYms = Array.from(byMonth.keys()).sort();
             const m = new Map();
             for (let i = 1; i < sortedYms.length; i++) {
+              // Exigir meses calendario estrictamente consecutivos (descarta velas trimestrales 3mo o huecos)
+              if (ymIndex(sortedYms[i]) - ymIndex(sortedYms[i - 1]) !== 1) continue;
               const pPrev = byMonth.get(sortedYms[i - 1]).price;
               const pCur = byMonth.get(sortedYms[i]).price;
               if (pPrev > 0 && pCur > 0) {
@@ -2996,9 +3025,14 @@
           });
           if (itemMaps.every(m => m !== null)) {
             const commonMonths = Array.from(spMap.keys()).filter(ym => itemMaps.every(m => m.has(ym))).sort();
-            if (commonMonths.length >= 12) {
-              const targetSlice = Math.min(commonMonths.length, yearsReq * 12);
-              const sliced = commonMonths.slice(-targetSlice);
+            let runStart = commonMonths.length - 1;
+            while (runStart > 0 && (ymIndex(commonMonths[runStart]) - ymIndex(commonMonths[runStart - 1])) === 1) {
+              runStart--;
+            }
+            const contiguous = commonMonths.length ? commonMonths.slice(runStart) : [];
+            if (contiguous.length >= 12) {
+              const targetSlice = Math.min(contiguous.length, yearsReq * 12);
+              const sliced = contiguous.slice(-targetSlice);
               monthLabels = sliced;
               benchReturns = sliced.map(ym => spMap.get(ym));
               portReturns = sliced.map(ym => {
@@ -3249,7 +3283,7 @@
               asset.annualVol = entry.annualVol;
             }
             asset.dataSource = json.cached ? 'cached' : 'live';
-            asset.sourceLabel = entry.source || 'API Servidor (5a)';
+            asset.sourceLabel = entry.source || `API Servidor (${yrs}a)`;
             liveCount++;
           });
 
@@ -3346,7 +3380,9 @@
         }
         if (asset.api && asset.api.yahoo) {
           try {
-            const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(asset.api.yahoo)}?range=max&interval=1mo`;
+            const p2 = Math.floor(Date.now() / 1000);
+            const p1 = p2 - Math.round(32 * 365.25 * 86400);
+            const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(asset.api.yahoo)}?period1=${p1}&period2=${p2}&interval=1mo`;
             const resp = await fetch(url, { mode: 'cors' });
             if (resp.ok) {
               const json = await resp.json();
@@ -4000,16 +4036,48 @@
       } catch (e) { return false; }
     };
 
-    (function initSaved() {
-      const pmUser = FinancialEngine.computePortfolioMetrics(state.portfolioAllocations);
+    function refreshDefaultSavedScenarios() {
+      const pmUser = FinancialEngine.computePortfolioMetrics(PORTFOLIO_PRESETS.user_mix);
+      const swppx = ASSET_PRESETS.swppx || { rate: 10.2, ter: 0.02 };
+      const fmW = getFreqMetaByKey('weekly');
       const sMix10 = FinancialEngine.simulate({ c0: 0, pmt: 100, years: 10, annualRate: pmUser.grossRate, ter: pmUser.ter, inflation: 3.0, periodsPerYear: 52 });
       const sMix30 = FinancialEngine.simulate({ c0: 0, pmt: 100, years: 30, annualRate: pmUser.grossRate, ter: pmUser.ter, inflation: 3.0, periodsPerYear: 52 });
-      const sSp10  = FinancialEngine.simulate({ c0: 0, pmt: 100, years: 10, annualRate: 10.2, ter: 0.02, inflation: 3.0, periodsPerYear: 52 });
+      const sSp10  = FinancialEngine.simulate({ c0: 0, pmt: 100, years: 10, annualRate: swppx.rate, ter: swppx.ter, inflation: 3.0, periodsPerYear: 52 });
+      const defaultsById = {
+        1: {
+          label: isEn() ? 'Mixed Portfolio $100/wk (10y)' : 'Cartera Mixta $100/sem (10a)',
+          asset: isEn() ? `Mixed (${pmUser.riskLabel})` : `Mixta (${pmUser.riskLabel})`,
+          c0: 0, pmtText: `$100.00${fmW.shortUnit}`, years: 10,
+          netRate: sMix10.netAnnualRatePct, endBalance: sMix10.endBalance, realBalance: sMix10.realBalance
+        },
+        2: {
+          label: isEn() ? 'SWPPX Only $100/wk (10y)' : 'Solo SWPPX $100/sem (10a)',
+          asset: 'Schwab S&P (SWPPX)',
+          c0: 0, pmtText: `$100.00${fmW.shortUnit}`, years: 10,
+          netRate: sSp10.netAnnualRatePct, endBalance: sSp10.endBalance, realBalance: sSp10.realBalance
+        },
+        3: {
+          label: isEn() ? 'Mixed Portfolio $100/wk (30y)' : 'Cartera Mixta $100/sem (30a)',
+          asset: isEn() ? `Mixed (${pmUser.riskLabel})` : `Mixta (${pmUser.riskLabel})`,
+          c0: 0, pmtText: `$100.00${fmW.shortUnit}`, years: 30,
+          netRate: sMix30.netAnnualRatePct, endBalance: sMix30.endBalance, realBalance: sMix30.realBalance
+        }
+      };
+      state.savedScenarios.forEach(sc => {
+        if ((sc.isDefaultSeed || sc.id === 1 || sc.id === 2 || sc.id === 3) && defaultsById[sc.id]) {
+          Object.assign(sc, defaultsById[sc.id], { isDefaultSeed: true });
+        }
+      });
+    }
+    window.refreshDefaultSavedScenarios = refreshDefaultSavedScenarios;
+
+    (function initSaved() {
       state.savedScenarios = [
-        { id: 1, label: 'Cartera Mixta $100/sem (10a)', asset: `Mixta (${pmUser.riskLabel})`, c0: 0, pmtText: '$100.00/sem', years: 10, netRate: sMix10.netAnnualRatePct, endBalance: sMix10.endBalance, realBalance: sMix10.realBalance },
-        { id: 2, label: 'Solo SWPPX $100/sem (10a)',    asset: 'Schwab S&P (SWPPX)',          c0: 0, pmtText: '$100.00/sem', years: 10, netRate: sSp10.netAnnualRatePct,  endBalance: sSp10.endBalance,  realBalance: sSp10.realBalance  },
-        { id: 3, label: 'Cartera Mixta $100/sem (30a)', asset: `Mixta (${pmUser.riskLabel})`, c0: 0, pmtText: '$100.00/sem', years: 30, netRate: sMix30.netAnnualRatePct, endBalance: sMix30.endBalance, realBalance: sMix30.realBalance }
+        { id: 1, isDefaultSeed: true },
+        { id: 2, isDefaultSeed: true },
+        { id: 3, isDefaultSeed: true }
       ];
+      refreshDefaultSavedScenarios();
     })();
 
     function escapeHtml(s) {
@@ -4052,6 +4120,37 @@
     function fmtSignedCompactUSD(val) {
       if (!isFinite(val) || Math.abs(val) < 1e-9) return '+$0';
       return (val > 0 ? '+' : '') + fmtCompactUSD(val);
+    }
+
+    function formatSourceLabel(rawLabel, dataSource) {
+      let s = String(rawLabel || '').trim();
+      if (!s) {
+        if (dataSource === 'live') return isEn() ? 'Live API' : 'En Vivo API';
+        if (dataSource === 'cached') return isEn() ? '24h Cache' : 'Caché 24h';
+        return isEn() ? 'Verified Hist.' : 'Histórico Verif.';
+      }
+      if (isEn()) {
+        s = s
+          .replace(/(\d+(?:\.\d+)?)a\s*máx\.?/gi, '$1y max')
+          .replace(/\((\d+(?:\.\d+)?)a\)/gi, '($1y)')
+          .replace(/API Servidor/gi, 'Server API')
+          .replace(/Yahoo Finance \(Servidor\)/gi, 'Yahoo Finance (Server)')
+          .replace(/IPO Reciente/gi, 'Recent IPO')
+          .replace(/Base Histórica 2026/gi, '2026 Hist. Base')
+          .replace(/Caché 24h/gi, '24h Cache')
+          .replace(/Agregado Manual/gi, 'Manual Entry');
+      } else {
+        s = s
+          .replace(/(\d+(?:\.\d+)?)y\s*max\b/gi, '$1a máx.')
+          .replace(/\((\d+(?:\.\d+)?)y\)/gi, '($1a)')
+          .replace(/Server API/gi, 'API Servidor')
+          .replace(/Yahoo Finance \(Server\)/gi, 'Yahoo Finance (Servidor)')
+          .replace(/Recent IPO/gi, 'IPO Reciente')
+          .replace(/2026 Hist\. Base/gi, 'Base Histórica 2026')
+          .replace(/24h Cache/gi, 'Caché 24h')
+          .replace(/Manual Entry/gi, 'Agregado Manual');
+      }
+      return s;
     }
 
     function showToast(msg) {
@@ -4284,6 +4383,7 @@
             LiveMarketAPI.saveCacheSnapshot(curYrs);
             if (state.strategy === 'portfolio') syncPortfolioMetricsToState();
             else if (ASSET_PRESETS[state.assetId]) state.annualRate = ASSET_PRESETS[state.assetId].rate;
+            refreshDefaultSavedScenarios();
             syncInputsFromState();
             computeAndRender();
           }
@@ -4556,19 +4656,7 @@
         state.customName = I18N[next].defaultCustomName;
       }
       // Translate default pinned scenarios if present
-      state.savedScenarios.forEach(sc => {
-        if (sc.id === 1 || sc.id === 3) {
-          const pmUser = FinancialEngine.computePortfolioMetrics(state.portfolioAllocations);
-          const fmW = getFreqMetaByKey('weekly');
-          sc.label = isEn() ? `Mixed Portfolio $100/wk (${sc.years}y)` : `Cartera Mixta $100/sem (${sc.years}a)`;
-          sc.asset = isEn() ? `Mixed (${pmUser.riskLabel})` : `Mixta (${pmUser.riskLabel})`;
-          sc.pmtText = `$100.00${fmW.shortUnit}`;
-        } else if (sc.id === 2) {
-          const fmW = getFreqMetaByKey('weekly');
-          sc.label = isEn() ? `SWPPX Only $100/wk (10y)` : `Solo SWPPX $100/sem (10a)`;
-          sc.pmtText = `$100.00${fmW.shortUnit}`;
-        }
-      });
+      refreshDefaultSavedScenarios();
 
       applyStaticTranslations();
       syncInputsFromState();
@@ -4871,9 +4959,8 @@
         });
         sumIndependentFv += indSim.endBalance;
         const srcClass = a.dataSource === 'live' ? 'live' : (a.dataSource === 'cached' ? 'cached' : 'verified');
-        const srcText = a.dataSource === 'live'
-          ? `● ${a.sourceLabel || (isEn() ? 'Live API' : 'En Vivo API')}`
-          : (a.dataSource === 'cached' ? (a.sourceLabel || (isEn() ? '24h Cache' : 'Caché 24h')) : (isEn() ? 'Verified Hist.' : 'Histórico Verif.'));
+        const localizedSrc = formatSourceLabel(a.sourceLabel, a.dataSource);
+        const srcText = a.dataSource === 'live' ? `● ${localizedSrc}` : localizedSrc;
         const capNote = (typeof a.rawCagr === 'number' && Math.abs(a.rawCagr - a.rate) >= 0.05)
           ? (a.rawCagr > a.rate
               ? `<div style="font-size:9px;color:#64748b;font-weight:500;">${isEn() ? `Raw ${a.rawCagr.toFixed(1)}% · 35% cap` : `Real ${a.rawCagr.toFixed(1)}% · techo 35%`}</div>`
@@ -5268,9 +5355,9 @@
           const s2 = FinancialEngine.simulate({ c0: state.c0, pmt: state.pmt, years: hCol2, annualRate: ap.rate, ter: ap.ter, inflation: state.inflation, stepUp: state.stepUp, periodsPerYear: fMeta.periods, method: state.method, timing: state.timing });
           const s3 = FinancialEngine.simulate({ c0: state.c0, pmt: state.pmt, years: hCol3, annualRate: ap.rate, ter: ap.ter, inflation: state.inflation, stepUp: state.stepUp, periodsPerYear: fMeta.periods, method: state.method, timing: state.timing });
           const srcCls = ap.dataSource === 'live' ? 'live' : (ap.dataSource === 'cached' ? 'cached' : 'verified');
-          const srcTxt = ap.dataSource === 'live'
-            ? (ap.sourceLabel || (isEn() ? 'Live API' : 'API Vivo'))
-            : (ap.dataSource === 'cached' ? (ap.sourceLabel || (isEn() ? 'Cached' : 'Caché')) : (isEn() ? 'Verif. Base' : 'Base Verif.'));
+          const srcTxt = ap.dataSource === 'live' || ap.dataSource === 'cached'
+            ? formatSourceLabel(ap.sourceLabel, ap.dataSource)
+            : (isEn() ? 'Verif. Base' : 'Base Verif.');
           return `
             <tr data-radar-asset="${ak}" style="cursor:pointer;">
               <td style="font-weight:700;">${escapeHtml(getAssetShort(ap))}</td>
@@ -5279,7 +5366,7 @@
               <td class="mono-num">${fmtCompactUSD(showReal ? s1.realBalance : s1.endBalance)}</td>
               <td class="mono-num" style="font-weight:800;">${fmtUSD(showReal ? s2.realBalance : s2.endBalance)}</td>
               <td class="mono-num">${fmtCompactUSD(showReal ? s3.realBalance : s3.endBalance)}</td>
-              <td><span class="source-badge ${srcCls}">${srcTxt}</span></td>
+              <td><span class="source-badge ${srcCls}">${escapeHtml(srcTxt)}</span></td>
             </tr>`;
         }).join('');
         bodyEl.innerHTML = rows;
@@ -6224,6 +6311,7 @@
           : `Sincronizado vía api_market.php${dateNote}: ${liveCount}/${total} acciones, ETFs y cripto usando ventana de ${historyYears} años (o el máximo real disponible).`;
         if (state.strategy === 'portfolio') syncPortfolioMetricsToState();
         else if (ASSET_PRESETS[state.assetId]) state.annualRate = ASSET_PRESETS[state.assetId].rate;
+        refreshDefaultSavedScenarios();
         syncInputsFromState();
         computeAndRender();
         const liveSeries = await LiveMarketAPI.fetchHistoricalSeries(idsToSync, Math.min(10, state.years));
@@ -6267,6 +6355,7 @@
       if (res.liveCount > 0 || !silent) {
         if (state.strategy === 'portfolio') syncPortfolioMetricsToState();
         else if (ASSET_PRESETS[state.assetId]) state.annualRate = ASSET_PRESETS[state.assetId].rate;
+        refreshDefaultSavedScenarios();
         syncInputsFromState();
         computeAndRender();
       }
@@ -6461,7 +6550,7 @@
         dd.innerHTML = currentSuggestions.map((it, idx) => {
           const qt = String(it.quoteType || 'EQUITY').toUpperCase();
           const badgeCls = it.assetClass === 'crypto' || qt === 'CRYPTOCURRENCY' ? 'crypto' : (qt === 'ETF' || qt === 'MUTUALFUND' ? 'etf' : '');
-          const badgeTxt = badgeCls === 'crypto' ? 'Cripto' : (qt === 'ETF' || qt === 'MUTUALFUND' ? 'ETF' : 'Stock');
+          const badgeTxt = badgeCls === 'crypto' ? (isEn() ? 'Crypto' : 'Cripto') : (qt === 'ETF' || qt === 'MUTUALFUND' ? 'ETF' : 'Stock');
           return `
             <div class="lookup-suggest-item" role="option" data-suggest-idx="${idx}" data-suggest-sym="${escapeHtml(it.symbol)}">
               <div class="suggest-left">
@@ -6654,6 +6743,7 @@
       if (cachedN > 0) {
         document.getElementById('apiSyncStatusBadge').textContent = isEn() ? `24h Cache (${cachedN} assets)` : `Caché 24h (${cachedN} activos)`;
         document.getElementById('apiSyncStatusBadge').className = 'source-badge cached';
+        refreshDefaultSavedScenarios();
       }
 
       document.getElementById('btnSyncLiveApi').addEventListener('click', () => triggerLiveApiSync(true, false));
@@ -6867,7 +6957,14 @@
       });
       document.getElementById('btnResetDefaults').addEventListener('click', () => {
         isHydratingState = true;
-        try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch (e) {}
+        try {
+          localStorage.removeItem(SESSION_STORAGE_KEY);
+          localStorage.removeItem(LiveMarketAPI.CACHE_KEY);
+        } catch (e) {}
+        const capChk = document.getElementById('chkCapCryptoCagr');
+        if (capChk) capChk.checked = true;
+        restoreBuiltInAssetDefaults();
+        state.liveBacktestSeries = null;
         state.clientName = T('defaultClientName');
         state.benchmarkSp500 = false;
         state.mcTrials = 1000;
@@ -6879,14 +6976,22 @@
         state.timing = 'end';
         state.viewMode = 'nominal';
         state.chartMode = 'composition';
+        document.getElementById('btnChartComposition').classList.add('active');
+        document.getElementById('btnChartScenarios').classList.remove('active');
+        const btnMcR = document.getElementById('btnChartMonteCarlo');
+        if (btnMcR) btnMcR.classList.remove('active');
         const hyInp = document.getElementById('inputHistoryYears');
         if (hyInp) hyInp.value = 10;
         document.querySelectorAll('[data-hist-yrs]').forEach(b => b.classList.toggle('active', Number(b.getAttribute('data-hist-yrs')) === 10));
         if (window.history && window.history.replaceState && window.location.search) {
           try { window.history.replaceState({}, '', window.location.pathname); } catch (e) {}
         }
+        refreshDefaultSavedScenarios();
         applyQuickCase('mixed_user_100wk');
         isHydratingState = false;
+        if (typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol)) {
+          triggerLiveApiSync(false, true);
+        }
         showToast(isEn() ? 'Simulation reset to defaults.' : 'Simulación restablecida a valores base.');
       });
 

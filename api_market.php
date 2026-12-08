@@ -36,6 +36,7 @@ $CACHE_TTL_SECONDS = 86400;      // 24 horas
 $SUGGEST_TTL_SECONDS = 43200;    // 12 horas
 $FORCE_COOLDOWN_SECONDS = 60;    // Mínimo 60s entre refrescos forzados
 $HTTP_TIMEOUT_SECONDS = 9;
+$CACHE_SCHEMA_VERSION = 2;       // v2: ventanas mensuales acotadas period1/period2 (evita degradación 3mo de Yahoo)
 
 $cacheDir = is_writable(__DIR__) ? __DIR__ : rtrim(sys_get_temp_dir(), '/\\');
 $historyCacheFile = $cacheDir . '/market_history_cache.json';
@@ -155,6 +156,18 @@ function fetch_urls_parallel($urlMap, $timeoutSeconds) {
         $responses[$key] = (is_string($body) && $body !== '') ? $body : null;
     }
     return $responses;
+}
+
+/**
+ * Construye URL de Yahoo Finance v8 Chart con ventana acotada de 32 años (period1/period2)
+ * para garantizar velas mensuales reales (interval=1mo) incluso en acciones muy antiguas
+ * (ej. KO, JNJ, PG) donde el rango máximo sin cota es degradado automáticamente por Yahoo a velas trimestrales (3mo).
+ */
+function build_yahoo_monthly_url($yahooSymbol, $nowTs = null) {
+    $p2 = ($nowTs !== null) ? (int)$nowTs : time();
+    $p1 = $p2 - (int)round(32 * 365.25 * 86400);
+    return 'https://query1.finance.yahoo.com/v8/finance/chart/' . rawurlencode($yahooSymbol)
+        . '?period1=' . $p1 . '&period2=' . $p2 . '&interval=1mo';
 }
 
 /**
@@ -366,6 +379,7 @@ function compute_cagr_from_series($series, $ticker, $requestedYears, $sourceBase
         'yearsSpan'      => round($actualYears, 2),
         'requestedYears' => $requestedYears,
         'isMaxAvailable' => $isMaxAvailable,
+        'sourceBase'     => $sourceBase,
         'source'         => $sourceBase . ' (' . $windowLabel . ')',
         'updatedAt'      => $nowIso,
     ];
@@ -390,7 +404,7 @@ function lookup_dynamic_symbol($symbol, $requestedYears, $timeoutSeconds, $nowIs
 
     if ($forcedCrypto) {
         $yahooPair = $cryptoCoin . '-USD';
-        $url = 'https://query1.finance.yahoo.com/v8/finance/chart/' . rawurlencode($yahooPair) . '?range=max&interval=1mo';
+        $url = build_yahoo_monthly_url($yahooPair);
         $bodies = fetch_urls_parallel(['yc' => $url], $timeoutSeconds);
         $ext = extract_yahoo_series($bodies['yc'] ?? null);
         if ($ext && (!empty($ext['series']) || !empty($ext['meta']))) {
@@ -401,8 +415,8 @@ function lookup_dynamic_symbol($symbol, $requestedYears, $timeoutSeconds, $nowIs
     } else {
         // Disparar en paralelo consulta de acción/ETF ($symbol) y par cripto ($symbol-USD) en una sola llamada
         $parallelUrls = [
-            'eq' => 'https://query1.finance.yahoo.com/v8/finance/chart/' . rawurlencode($symbol) . '?range=max&interval=1mo',
-            'cr' => 'https://query1.finance.yahoo.com/v8/finance/chart/' . rawurlencode($symbol . '-USD') . '?range=max&interval=1mo',
+            'eq' => build_yahoo_monthly_url($symbol),
+            'cr' => build_yahoo_monthly_url($symbol . '-USD'),
         ];
         $bodies = fetch_urls_parallel($parallelUrls, $timeoutSeconds);
         $extEq = extract_yahoo_series($bodies['eq'] ?? null);
@@ -558,6 +572,7 @@ $nowIso = gmdate('c', $nowTs);
  * Carga la caché histórica del catálogo base o la refresca desde Yahoo/Kraken/Binance.US.
  */
 function load_or_refresh_catalog_series($catalog, $historyCacheFile, $cacheTtl, $forceCooldown, $timeoutSec, $forceRefresh, $nowTs, $nowIso) {
+    global $CACHE_SCHEMA_VERSION;
     $historyCache = null;
     if (is_file($historyCacheFile) && is_readable($historyCacheFile)) {
         $rawCache = @file_get_contents($historyCacheFile);
@@ -571,11 +586,13 @@ function load_or_refresh_catalog_series($catalog, $historyCacheFile, $cacheTtl, 
 
     $useCachedSeries = false;
     $cacheAge = 0;
+    $cacheSchemaOk = false;
     if ($historyCache !== null) {
+        $cacheSchemaOk = ((int)($historyCache['schemaVersion'] ?? 0) >= $CACHE_SCHEMA_VERSION);
         $cacheAge = $nowTs - (int)$historyCache['updatedTs'];
         $withinTtl = ($cacheAge >= 0 && $cacheAge < $cacheTtl);
         $withinCooldown = ($cacheAge >= 0 && $cacheAge < $forceCooldown);
-        if ((!$forceRefresh && $withinTtl) || ($forceRefresh && $withinCooldown)) {
+        if ($cacheSchemaOk && ((!$forceRefresh && $withinTtl) || ($forceRefresh && $withinCooldown))) {
             $useCachedSeries = true;
         }
     }
@@ -593,7 +610,7 @@ function load_or_refresh_catalog_series($catalog, $historyCacheFile, $cacheTtl, 
     } else {
         $yahooUrls = [];
         foreach ($catalog as $id => $meta) {
-            $yahooUrls[$id] = 'https://query1.finance.yahoo.com/v8/finance/chart/' . rawurlencode($meta['yahoo']) . '?range=max&interval=1mo';
+            $yahooUrls[$id] = build_yahoo_monthly_url($meta['yahoo'], $nowTs);
         }
         $yahooBodies = fetch_urls_parallel($yahooUrls, $timeoutSec);
         $cryptoFallbackUrls = [];
@@ -628,7 +645,7 @@ function load_or_refresh_catalog_series($catalog, $historyCacheFile, $cacheTtl, 
             }
         }
 
-        if ($historyCache !== null && isset($historyCache['series']) && is_array($historyCache['series'])) {
+        if ($historyCache !== null && $cacheSchemaOk && isset($historyCache['series']) && is_array($historyCache['series'])) {
             foreach ($catalog as $id => $meta) {
                 if (!isset($seriesStore[$id]) && isset($historyCache['series'][$id])) {
                     $seriesStore[$id] = $historyCache['series'][$id];
@@ -639,10 +656,11 @@ function load_or_refresh_catalog_series($catalog, $historyCacheFile, $cacheTtl, 
 
         if (!empty($seriesStore)) {
             $cacheToSave = [
-                'updatedAt' => $nowIso,
-                'updatedTs' => $nowTs,
-                'series'    => $seriesStore,
-                'sources'   => $sourcesStore,
+                'schemaVersion' => $CACHE_SCHEMA_VERSION,
+                'updatedAt'     => $nowIso,
+                'updatedTs'     => $nowTs,
+                'series'        => $seriesStore,
+                'sources'       => $sourcesStore,
             ];
             @file_put_contents($historyCacheFile, json_encode($cacheToSave, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
         } elseif ($historyCache !== null) {
@@ -823,7 +841,7 @@ if (isset($_GET['series']) && ((string)$_GET['series'] === '1' || (string)$_GET[
             $startIdx = 0;
             for ($i = 0; $i < count($rawS); $i++) {
                 if ((int)$rawS[$i][0] >= $targetStartTs) {
-                    $startIdx = max(0, $i - 1);
+                    $startIdx = max(0, $i - 2);
                     break;
                 }
             }
@@ -867,8 +885,8 @@ if (isset($_GET['symbol']) && trim((string)$_GET['symbol']) !== '') {
         }
     }
 
-    // Si existe en caché vigente (<24h), recalcular al vuelo para el ?years= solicitado
-    if (isset($customCache[$symbol]['updatedTs'])) {
+    // Si existe en caché vigente (<24h) con esquema v2, recalcular al vuelo para el ?years= solicitado
+    if (isset($customCache[$symbol]['updatedTs']) && (int)($customCache[$symbol]['schemaVersion'] ?? 0) >= $CACHE_SCHEMA_VERSION) {
         $age = $nowTs - (int)$customCache[$symbol]['updatedTs'];
         if ($age >= 0 && $age < $CACHE_TTL_SECONDS) {
             $hit = $customCache[$symbol];
@@ -903,6 +921,7 @@ if (isset($_GET['symbol']) && trim((string)$_GET['symbol']) !== '') {
         exit;
     }
 
+    $found['schemaVersion'] = $CACHE_SCHEMA_VERSION;
     $found['updatedTs'] = $nowTs;
     $customCache[$symbol] = $found;
 
